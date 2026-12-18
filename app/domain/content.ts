@@ -65,6 +65,22 @@ export interface Evidence {
   clue: Clue;
 }
 
+export function clueLine(clue: Clue, nameOf: (id: CharacterId) => string) {
+  switch (clue.kind) {
+    case "admission":
+    case "alibi":
+      return clue.people.map(nameOf).join("、");
+    case "recording":
+      return "播出 " + clue.playedAt + "　可延时 " + clue.settings.join(" / ") + " 分钟";
+    case "shift":
+      return clue.slots.map((s) => s.at + " " + nameOf(s.operator)).join("　");
+    case "timer":
+      return "延时 " + clue.minutes + " 分钟";
+    case "detail":
+      return "";
+  }
+}
+
 export interface Mystery {
   schema: 1;
   id: string;

@@ -1,12 +1,22 @@
 {
   "lock": false,
   "nodeModulesDir": "none",
-  "exclude": [".local", "dapp_dist"],
-  "fmt": { "lineWidth": 104, "exclude": ["docs/", "README.md"] },
+  "exclude": [
+    ".local",
+    "dapp_dist"
+  ],
+  "fmt": {
+    "lineWidth": 104,
+    "exclude": [
+      "docs/",
+      "README.md"
+    ]
+  },
   "tasks": {
-    "check": "deno check --no-remote app/main.ts tools/preview.ts tests/*.ts && deno lint && deno fmt --check",
-    "test": "deno test --no-remote --allow-read=app,art tests/",
+    "check": "deno check --no-remote app/main.ts tools/*.ts tests/*.ts && deno lint && deno fmt --check",
+    "test": "deno test --no-remote --allow-read=app,art,.local --allow-write=.local tests/",
     "preview": "deno run --no-remote --allow-read=app --allow-write=.local tools/preview.ts",
-    "dev": "deno run --no-remote --allow-read=app --allow-env=BUCKYOS_SERVICE_PORT --allow-net=127.0.0.1:18787 app/main.ts"
+    "dev": "deno run --no-remote --allow-read=app,.local --allow-write=.local --allow-env=BUCKYOS_SERVICE_PORT --allow-net=127.0.0.1:18787 app/main.ts",
+    "rehearse": "deno run --no-remote --allow-read=app,.local --allow-write=.local tools/rehearse.ts"
   }
 }

@@ -66,6 +66,8 @@ export type GameEvent =
   & (
     | { kind: "action"; requestId: string; actor: CharacterId; action: Action }
     | { kind: "phase"; phase: Phase }
+    | { kind: "brief"; seat: CharacterId }
+    | { kind: "exhibit"; evidenceId: EvidenceId }
     | { kind: "control"; seat: CharacterId; controller: Controller }
     | { kind: "tally"; counts: Record<CharacterId, number>; abstentions: number }
     | { kind: "reveal"; text: string; verdict: Verdict }
@@ -127,6 +129,12 @@ export interface PresentationCue {
   layout: "dialogue" | "evidence" | "reaction" | "closeup";
   speaker?: CharacterId;
   panels: { character?: CharacterId; expression?: string; image?: ContentRef }[];
+  title: string;
+  phase: Phase;
+  privateTo?: CharacterId[];
+  sources: { eventId: string; label: string }[];
+  detail?: string;
+  exhibit?: string;
   caption: string;
   audio?: ContentRef;
   durationMs: number;

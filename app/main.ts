@@ -17,8 +17,18 @@ export function publicHandler(html: string) {
 
 if (import.meta.main) {
   const port = Deno.env.get("BUCKYOS_SERVICE_PORT");
-  Deno.serve(
-    { port: port ? Number(port) : 18787, hostname: port ? "0.0.0.0" : "127.0.0.1" },
-    publicHandler(await programme()),
-  );
+  const catalogue = publicHandler(await programme());
+  if (port) {
+    Deno.serve({ port: Number(port), hostname: "0.0.0.0" }, catalogue);
+  } else {
+    const { Archive } = await import("./engine/store.ts");
+    const { studio } = await import("./studio.ts");
+    Deno.mkdirSync(".local", { recursive: true });
+    const archive = new Archive(".local/theater.sqlite");
+    try {
+      await Deno.serve({ port: 18787, hostname: "127.0.0.1" }, studio(archive, catalogue)).finished;
+    } finally {
+      archive.close();
+    }
+  }
 }

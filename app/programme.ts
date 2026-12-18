@@ -1,4 +1,4 @@
-import type { CharacterCard, Evidence } from "./domain/content.ts";
+import { type CharacterCard, clueLine, type Evidence } from "./domain/content.ts";
 import { cases, troupe } from "./content/fogport/index.ts";
 import { publicOpening } from "./domain/review.ts";
 
@@ -17,22 +17,7 @@ export function escape(text: string) {
 }
 
 export function evidenceDetails({ clue, caption }: Evidence) {
-  let entry = "";
-  switch (clue.kind) {
-    case "admission":
-    case "alibi":
-      entry = clue.people.map(nameOf).join("、");
-      break;
-    case "recording":
-      entry = "播出 " + clue.playedAt + "　可延时 " + clue.settings.join(" / ") + " 分钟";
-      break;
-    case "shift":
-      entry = clue.slots.map((s) => s.at + " " + nameOf(s.operator)).join("　");
-      break;
-    case "timer":
-      entry = "延时 " + clue.minutes + " 分钟";
-      break;
-  }
+  const entry = clueLine(clue, nameOf);
   return (entry ? "<b>" + escape(entry) + "</b>" : "") + "<p>" + escape(caption) + "</p>";
 }
 
@@ -155,6 +140,6 @@ function page(css: string, content: string, edition: string) {
     <h1>迷雾剧场</h1></div>
     <div class="edition">第一季　雾港剧院<span>${edition}</span></div></header>
     ${content}
-    <footer><span>雾港剧院</span><i></i>◆<i></i><span>定角与定案　0.0</span></footer>
+    <footer><span>雾港剧院</span><i></i>◆<i></i><span>离线排演　0.1</span></footer>
   </main></body></html>`;
 }

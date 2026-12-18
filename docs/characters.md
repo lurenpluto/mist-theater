@@ -8,7 +8,7 @@
 
 [四人原图](../art/cast-original.png) · [六格分镜原图](../art/storyboard.png) · [四张可读取的角色卡](../app/content/fogport/characters/)
 
-0.0 节目册按每张卡的 `portrait.left` 和 `portrait.right` 显示同一张合图的局部。表情名供演出设计使用，单人透明底和分表情图片留给后续制作。
+0.0 节目册按每张卡的 `portrait.left` 和 `portrait.right` 显示同一张合图的局部。0.1 沿用这套裁切坐标。漫画按需单独取用六格分镜的沈岚浅笑、一怔、压帽，小满追问、匣中物和录音机。素材见 [app/art](../app/art/)。四人全套表情和透明底单人图仍在规划中。
 
 ## 同场试词
 
