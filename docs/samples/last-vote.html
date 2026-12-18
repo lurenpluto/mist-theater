@@ -1,0 +1,209 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>最后一票 · 早期投票试演</title></head><body>
+<div class="viz-dotted-background" lang="zh-CN">
+<section id="fogport-vote" aria-label="雾港剧院，最后一票">
+<style>
+#fogport-vote {
+  --paper:light-dark(#fcf7ed,#202622);--text:light-dark(#252d29,#f4eddd);--line:light-dark(#d9cdb6,#49514a);
+  --muted:light-dark(#6c6559,#c5bead);--green:light-dark(#145746,#8fd6bd);--tint:light-dark(#f2ebdb,#2c332c);
+  --ink:light-dark(#123831,#0b2823);--gold:light-dark(#efcc88,#e3bf7f);--rust:light-dark(#953f2f,#ffaf91);
+  --lit:light-dark(#fff3d7,#ffebc5);--serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;
+  max-width:740px;margin:auto;background:var(--paper);border-radius:16px;overflow:hidden;
+  color:var(--text);font:14px/1.55 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  border:1px solid var(--line);container-type:inline-size;
+}
+#fogport-vote * {box-sizing:border-box}
+#fogport-vote .curtain {background:var(--ink);position:relative;overflow:hidden;padding:18px 4.3% 19px;color:var(--lit);isolation:isolate}
+#fogport-vote .curtain:before {content:"";position:absolute;inset:6px;pointer-events:none;border:1px solid var(--gold);opacity:.4;z-index:1}
+#fogport-vote .curtain h2 {font:700 32px/1.3 var(--serif);letter-spacing:.13em;color:inherit;margin:3px 0 0}
+#fogport-vote .folio {display:flex;gap:10px;align-items:center;letter-spacing:.24em;font-size:11px;color:var(--gold)}
+#fogport-vote .folio i {display:inline-block;width:26px;border-top:1px solid currentColor}
+#fogport-vote .jewels {position:absolute;height:100%;right:3%;top:0;z-index:-1}
+#fogport-vote .scene {padding:16px 4.3% 0}
+#fogport-vote .note {display:flex;align-items:flex-start;gap:9px;margin:12px 0 16px;padding:10px 12px;background:var(--tint);border-radius:6px}
+#fogport-vote .note svg {width:18px;flex-shrink:0;margin-top:2px;color:var(--green)}
+#fogport-vote .note strong {color:var(--green);font-weight:600;margin-right:8px}
+#fogport-vote .question {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-bottom:11px}
+#fogport-vote .question span {font-size:12px;color:var(--muted)}
+#fogport-vote .question b {font:700 16px/1.55 var(--serif)}
+#fogport-vote .options {display:grid;grid-template-columns:1fr 1fr 1.1fr;gap:8px}
+#fogport-vote button {font:inherit;font-weight:500;letter-spacing:.025em;appearance:none;cursor:pointer;display:flex;gap:7px;align-items:center;justify-content:center;line-height:1.45;min-height:44px;padding:7px 2px;border-radius:7px;background:var(--paper);border:1px solid currentColor;color:var(--green)}
+#fogport-vote button svg {height:17px;width:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+#fogport-vote button:hover {background:var(--tint)}
+#fogport-vote button[aria-pressed=true] {background:var(--ink);color:var(--lit);border-color:var(--gold);box-shadow:inset 0 0 0 2px var(--ink),inset 0 0 0 3px color-mix(in srgb,var(--gold) 68%,transparent)}
+#fogport-vote .script {padding:17px 0;display:grid;gap:13px}
+#fogport-vote .cue {display:grid;align-items:center;grid-template-columns:46px 64px 1fr;gap:12px}
+#fogport-vote .portrait {display:block;width:100%;border-radius:50%}
+#fogport-vote .speaker {font-weight:600;line-height:1.6;font-size:14px}
+#fogport-vote .speaker small {display:block;font-weight:400;color:var(--muted);font-size:12px}
+#fogport-vote .line {font:500 16px/1.65 var(--serif);text-wrap:pretty}
+#fogport-vote .tally {padding:12px 4.3%;border-top:1px solid var(--line);display:flex;gap:10px 22px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--tint)}
+#fogport-vote .roll {display:flex;align-items:center;gap:7px 16px;flex-wrap:wrap;font-size:13px}
+#fogport-vote .roll span {display:flex;align-items:center;gap:4px;white-space:nowrap}
+#fogport-vote .roll b {font-size:15px;font-weight:700}
+#fogport-vote .yes,#fogport-vote [data-end="yes"] {color:var(--green)}
+#fogport-vote .no,#fogport-vote [data-end="no"] {color:var(--rust)}
+#fogport-vote .outcome {font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+#fogport-vote .roll .wait {color:var(--muted)}
+@container (max-width:510px){
+  #fogport-vote .curtain {padding:17px 5%}
+  #fogport-vote .curtain h2 {font-size:27px}
+  #fogport-vote .jewels {right:0;width:54%}
+  #fogport-vote .options {gap:5px}
+  #fogport-vote button {font-size:13px;letter-spacing:0}
+  #fogport-vote button svg {display:none}
+  #fogport-vote .cue {grid-template-columns:41px 1fr;gap:2px 10px;align-items:start}
+  #fogport-vote .portrait {grid-row:span 2}
+  #fogport-vote .speaker small {display:inline;margin-left:9px}
+  #fogport-vote .line {font-size:15px}
+  #fogport-vote .question b {font-size:15px}
+  #fogport-vote .note {font-size:13px;padding:8px}
+  #fogport-vote .roll {gap:6px 12px}
+}
+@container (max-width:375px) {
+  #fogport-vote .painting {transform-origin:center;transform:scale(1.16)}
+  #fogport-vote .folio {gap:6px;letter-spacing:.15em}
+  #fogport-vote .curtain h2 {font-size:24px}
+}
+</style>
+<header class="curtain">
+  <div class="folio">雾港剧院 <i></i> 终幕</div>
+  <h2>最后一票</h2>
+  <svg class="jewels" viewBox="0 0 290 100" fill="none" aria-hidden="true">
+    <defs>
+      <radialGradient id="fvOrb" cx=".34" cy=".24" r=".79"><stop stop-color="#9fe8ff"/><stop offset=".25" stop-color="#469ed4"/><stop offset=".64" stop-color="#154f85"/><stop offset=".84" stop-color="#122f55"/><stop offset="1" stop-color="#52becc"/></radialGradient>
+      <radialGradient id="fvSky"><stop stop-color="#477663"/><stop offset="1" stop-color="var(--ink)"/></radialGradient>
+      <g id="fvMarble">
+        <circle r="19" fill="url(#fvOrb)" stroke="#a5e1e3" stroke-width=".75"/>
+        <path d="M-16 7Q-5 -1 3 4Q14 6 16 -8Q16 6 5 9Q-6 10-16 7" fill="#8bd4de" opacity=".55"/>
+        <ellipse cx="-7" cy="-9" rx="6" ry="3" fill="#e3fdff" transform="rotate(-32 -7 -9)" opacity=".87"/>
+        <circle cx="1" cy="-12" r="1.6" fill="#f1fdfc"/>
+      </g>
+      <path id="fvGlint" d="M0 -10L1.6 -1.7L7 0L1.6 1.7L0 10L-1.6 1.7L-7 0L-1.6 -1.7Z" fill="var(--gold)"/>
+    </defs>
+    <g class="painting">
+    <ellipse cx="143" cy="60" rx="139" ry="99" fill="url(#fvSky)"/>
+    <g stroke="var(--gold)" opacity=".53" stroke-width=".8">
+      <circle cx="145" cy="80" r="72"/><circle cx="145" cy="80" r="68"/>
+      <path d="M145 82L19 20M145 82L53 0M145 82L92 0M145 82L121 0M145 82V0M145 82L169 0M145 82L198 0M145 82L237 0M145 82L271 20"/>
+      <path d="M145 82L14 51M145 82L276 51" opacity=".7"/>
+    </g>
+    <g stroke="var(--gold)" stroke-width="1.2">
+      <path d="M90 70L99 23Q100 19 106 19H184Q190 19 191 23L200 70Z" fill="#613e32"/>
+      <path d="M96 66L104 24H186L194 66Z" fill="#2a2626"/>
+      <path d="M90 63H200L211 79H79Z" fill="#734438"/>
+      <path d="M99 66H191L201 76H89Z" fill="#301e24" stroke="none"/>
+      <path d="M79 79H211V95H79Z" fill="#382722"/>
+      <path d="M84 82H206V92H84Z" stroke-width=".6"/>
+    </g>
+    <rect x="137" y="78" width="16" height="11" rx="2" fill="var(--gold)"/>
+    <path d="M145 82V86" stroke="var(--ink)" stroke-width="2.7" stroke-linecap="round"/>
+    <use href="#fvMarble" transform="translate(126 54) scale(.94)"/><use href="#fvMarble" transform="translate(165 52)"/>
+    <use href="#fvGlint" x="75" y="33"/><use href="#fvGlint" x="216" y="43"/>
+    <use href="#fvGlint" transform="translate(43 61) scale(.5)"/><use href="#fvGlint" transform="translate(238 24) scale(.6)"/>
+    </g>
+  </svg>
+</header>
+<div class="scene">
+  <div>你是团长。停电时，红宝石匣被撬了。你和门卫老魏提议搜沈岚的行李，三票才能开箱。</div>
+  <div class="note">
+    <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" fill="none"><rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/></svg>
+    <span><strong>你的封匣照</strong>你用两颗蓝玻璃珠换下了宝石。除你外，只有开匣者知情。</span>
+  </div>
+  <div class="question"><span id="fv-how">最后一问</span><b id="fv-ask">“那颗红宝石，你卖了多少钱？”</b></div>
+  <div class="options" role="group" aria-label="选择问话方式，可换一种再试">
+    <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6.5 6.5 0 0 0-13 0M9 9a3 3 0 1 1 5 2c-4 3-1 9-6 9a3 3 0 0 1-3-3M18 13c0 2-2 3-2 4M21 5q2 3 0 6"/></svg>私下试探</button>
+    <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h5l9-5v16l-9-5H3zM8 9v6M4 15l2 6h3l-2-6M20 9q2 3 0 6"/></svg>当众试探</button>
+    <button type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg>先亮照片再问</button>
+  </div>
+  <div class="script" aria-live="polite" aria-atomic="true">
+    <div class="cue">
+      <svg class="portrait" viewBox="0 0 60 60" aria-hidden="true">
+        <rect width="60" height="60" fill="#aa5141"/>
+        <path d="M5 60Q6 45 24 44H39Q58 47 58 60Z" fill="#2b2026"/>
+        <path d="M14 43Q5 14 30 10Q53 11 49 39L39 46Z" fill="#291c21"/>
+        <path d="M23 33L24 45L31 55L39 43L37 32Z" fill="#e5986d"/>
+        <path d="M20 19L41 16L44 31L39 40L32 43L23 38L18 29Z" fill="#ffd09a"/>
+        <path d="M16 33L18 14L42 13Q36 26 21 27L23 42L18 40Z" fill="#261b21"/>
+        <path d="M27 29L32 30M38 29L42 28M34 38L38 37" fill="none" stroke="#552328" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M36 30L35 35L38 34" fill="#b66350"/>
+        <path d="M20 31L22 35L20 40L18 35Z" fill="#f4d689"/>
+        <g transform="rotate(-11 30 18)"><path d="M16 5H44L41 18H19Z" fill="#2d2227"/><path d="M18 13H42V17H18Z" fill="#d29956"/><ellipse cx="30" cy="19" rx="23" ry="3.4" fill="#1d171b"/></g>
+        <path d="M21 42L33 55L40 42L38 60H25Z" fill="#ffe9b7"/><path d="M25 48L32 51L39 48L38 55L32 52L25 55Z" fill="#8f322b"/>
+      </svg>
+      <div class="speaker">沈岚<small id="fv-speaker">魔术师</small></div>
+      <div class="line" id="fv-lan">“我去后台是找火柴。那匣子，我连盖子都没掀过。”</div>
+    </div>
+    <div class="cue">
+      <svg class="portrait" viewBox="0 0 60 60" aria-hidden="true">
+        <rect width="60" height="60" fill="#558478"/>
+        <circle cx="44" cy="17" r="11" fill="#292622"/><circle cx="47" cy="15" r="4" fill="#c28651"/>
+        <path d="M6 60Q8 45 22 44L37 43Q53 46 55 60" fill="#243936"/>
+        <path d="M21 28H38V45L30 54L23 45Z" fill="#cb815c"/>
+        <path d="M12 32Q10 11 28 10Q47 9 46 32L37 38Z" fill="#2a2420"/>
+        <path d="M16 20L37 21L41 31L36 39L28 43L21 41L15 33Z" fill="#f5c18c"/>
+        <path d="M13 27Q10 7 32 13L41 21L39 32L29 22L26 25L26 21L18 26L19 22Z" fill="#302620"/>
+        <g stroke="#352722" stroke-width="1.5" fill="none"><circle cx="20" cy="31" r="5.6"/><circle cx="34" cy="31" r="5.6"/><path d="M26 31H28M39 30L44 28M24 39H29"/></g>
+        <circle cx="21" cy="31" r="1.3" fill="#29201d"/><circle cx="33" cy="31" r="1.3" fill="#29201d"/>
+        <path d="M21 43L30 51L38 42L43 47L32 60H27L16 47Z" fill="#e8ba69"/><path d="M19 59L33 50L39 43" stroke="#a96f45" stroke-width="2" fill="none"/>
+      </svg>
+      <div class="speaker">小满<small id="fv-witness">沈岚的徒弟</small></div>
+      <div class="line" id="fv-man">“我跟了师父八年。凭你们一句话，就要我投她？”</div>
+    </div>
+  </div>
+</div>
+<div class="tally" aria-live="polite" aria-atomic="true">
+  <div class="roll">
+    <span><b class="yes" aria-label="赞成">✓</b>你</span>
+    <span><b class="yes" aria-label="赞成">✓</b>老魏</span>
+    <span><b class="no" aria-label="反对">×</b>沈岚</span>
+    <span><b class="wait" id="fv-ballot" aria-label="未投票">?</b>小满</span>
+  </div>
+  <div id="fv-count" class="outcome">还差一票</div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById("fogport-vote");
+  const byId = name => root.querySelector("#fv-" + name);
+  const buttons = Array.from(root.querySelectorAll("button"));
+  const question = byId("ask").textContent;
+  const reply = "“两颗蓝玻璃珠？卖了够我坐车回家吗？”";
+  const outcomes = [
+    ["你低声问",question,"只对你说",reply,"听你转述后","“照片里是两颗没错。可我怎么知道师父说过这话？”",false],
+    ["你当众问",question,"当众回答",reply,"随后看照片","“师父，团长刚才只说了一颗红宝石。您怎么知道是两颗？”",true],
+    ["你先亮出照片","“这两颗蓝玻璃珠，你卖了多少钱？”","当众回答","“两颗玻璃珠？团长，您拿这个糊弄观众？”","看过照片后","“照片一亮，连我都知道是两颗。您还想听她说什么？”",false]
+  ];
+  const labels = ["how","ask","speaker","lan","witness","man"];
+  const start = labels.map(k => byId(k).textContent);
+  let last = -1;
+  function draw(index) {
+    last = Number.isInteger(index) && index >= 0 && index < outcomes.length ? index : -1;
+    const state = outcomes[last] || start;
+    buttons.forEach((b,i) => b.setAttribute("aria-pressed",String(i === last)));
+    labels.forEach((k,i) => byId(k).textContent = state[i]);
+    const vote = last < 0 ? 0 : state[6] ? 1 : 2;
+    const badge = byId("ballot");
+    badge.setAttribute("aria-label",["未投票","赞成","反对"][vote]);
+    badge.textContent = ["?","✓","×"][vote];
+    badge.className = ["wait","yes","no"][vote];
+    const result = byId("count");
+    result.dataset.end = badge.className;
+    result.textContent = ["还差一票","3 票赞成 · 开箱搜查","2 票赞成 · 搜查未通过"][vote];
+  }
+  function restore(state) { draw(state?.privateContent?.fogport); }
+  buttons.forEach((button,i) => button.addEventListener("click", () => {
+    draw(last === i ? -1 : i);
+    const modelContent = last < 0 ? null : {场景:"最后一票",问话:buttons[last].textContent.trim(),结果:byId("count").textContent};
+    window.openai?.setWidgetState?.({modelContent, privateContent:{fogport:last}})?.catch(() => {});
+  }));
+  restore(window.openai?.widgetState);
+  window.addEventListener("openai:set_globals", event => {
+    const globals = event.detail?.globals;
+    if (globals && "widgetState" in globals) restore(globals.widgetState);
+  });
+})();
+</script>
+</section>
+</div>
+
+</body></html>
