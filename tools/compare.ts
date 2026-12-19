@@ -8,7 +8,7 @@ import { limits, modelInfo, reason } from "../app/ai/models.ts";
 import { comparison, persist, summarize } from "../app/ai/report.ts";
 import { exportRun } from "./rehearse.ts";
 
-async function secret() {
+export async function secret() {
   if (!Deno.stdin.isTerminal() || !Deno.stderr.isTerminal()) throw Error("local_terminal_required");
   const output = new Writable({
     write(_chunk, _encoding, done) {
@@ -126,14 +126,16 @@ async function main() {
     console.log(file ? "保留用户提供的会话" : "本次临时登录已注销");
   }
 }
-try {
-  await main();
-} catch (e) {
-  console.error("排演未完成", reason(e));
-  if (reason(e) === "usage") {
-    console.error(
-      "用法　deno task compare --check 或 --live，后接用户名，可选 --empty-stage 和受保护的短期会话文件路径",
-    );
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (e) {
+    console.error("排演未完成", reason(e));
+    if (reason(e) === "usage") {
+      console.error(
+        "用法　deno task compare --check 或 --live，后接用户名，可选 --empty-stage 和受保护的短期会话文件路径",
+      );
+    }
+    Deno.exitCode = 1;
   }
-  Deno.exitCode = 1;
 }

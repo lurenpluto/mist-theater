@@ -9,6 +9,15 @@ export function facts(run: Run) {
   const disclosed = new Map<string, string>();
   const holders = new Map<string, string>();
   const votes: Record<string, string | null> = {};
+  const deals = new Map<
+    string,
+    {
+      from: string;
+      to: string;
+      item: string;
+      status: "pending" | "accepted" | "declined" | "withdrawn" | "broken" | "kept" | "expired";
+    }
+  >();
   let nominee: string | undefined;
   let investigated = 0;
   for (const { event: e } of run.log) {
@@ -16,6 +25,19 @@ export function facts(run: Run) {
     if (a?.kind === "nominate") nominee = a.target;
     if (a?.kind === "vote" && e.kind === "action") votes[e.actor] = a.target;
     if (a?.kind === "investigate") investigated++;
+    if (e.kind === "action" && a?.kind === "offer") {
+      deals.set(e.eventId, { from: e.actor, to: a.to, item: a.item, status: "pending" });
+    }
+    if (a?.kind === "accept" || a?.kind === "decline") {
+      deals.get(a.offerId)!.status = a.kind === "accept" ? "accepted" : "declined";
+    }
+    if (a?.kind === "publish") {
+      for (const deal of deals.values()) {
+        if (deal.item !== a.evidenceId) continue;
+        if (deal.status === "accepted") deal.status = "broken";
+        if (deal.status === "pending") deal.status = "withdrawn";
+      }
+    }
     const id = e.kind === "exhibit" ? e.evidenceId : a && "evidenceId" in a ? a.evidenceId : undefined;
     if (!id) continue;
     if (e.audience.kind === "public") disclosed.set(id, e.eventId);
@@ -24,7 +46,13 @@ export function facts(run: Run) {
       if (visible(e, { kind: "seat", seat })) seen.set(id, e.eventId);
     }
   }
-  return { ids, views, disclosed, holders, votes, nominee, investigated };
+  for (const deal of deals.values()) {
+    if (run.game.phase !== "investigation" && deal.status === "pending") deal.status = "expired";
+    if (["ballot", "reveal", "closed"].includes(run.game.phase) && deal.status === "accepted") {
+      deal.status = "kept";
+    }
+  }
+  return { ids, views, disclosed, holders, votes, nominee, investigated, deals };
 }
 
 export function seatState(run: Run, seat: string): SeatState {
@@ -63,7 +91,7 @@ function own(...seats: string[]): Audience {
   return { kind: "private", seats };
 }
 
-function canCite(source: GameEvent, audience: Audience) {
+export function canCite(source: GameEvent, audience: Audience) {
   if (source.audience.kind === "public") return true;
   return audience.kind === "private" &&
     audience.seats.every((seat) => visible(source, { kind: "seat", seat }));

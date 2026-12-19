@@ -12,11 +12,18 @@ import { replay } from "../app/engine/play.ts";
 import { advance } from "../app/engine/rehearse.ts";
 import { Archive } from "../app/engine/store.ts";
 import { views } from "../app/reader/page.ts";
+import { trial } from "./player-trial.mjs";
 import { exportRun } from "./rehearse.ts";
 
 export const cases = Object.freeze({ "last-vote": 17, "empty-stage": 16 });
 export const budget = (id, study) =>
-  study === "xiaoman" && id === "last-vote" ? studyCalls : study ? NaN : cases[id] * 2 + 4;
+  study === "player"
+    ? ({ "last-vote": 44, "empty-stage": 20 })[id]
+    : study === "xiaoman" && id === "last-vote"
+    ? studyCalls
+    : study
+    ? NaN
+    : cases[id] * 2 + 4;
 
 export function baseline() {
   const db = new Archive(":memory:");
@@ -46,7 +53,7 @@ export function saveJson(path, value) {
   renameSync(path + ".part", path);
 }
 
-export function inspectSeats(run, game) {
+export function inspectSeats(run, game, focus = "xiaoman") {
   const answers = new Set();
   const picks = [];
   let confirmed = 0;
@@ -60,7 +67,7 @@ export function inspectSeats(run, game) {
       log: run.log.slice(0, at),
     });
     assert.equal(turn.hash, d.inputHash, "prompt_changed");
-    if (d.seat !== "xiaoman") continue;
+    if (d.seat !== focus) continue;
     const key = digest(evidencePayload(turn));
     if (d.toolResultHash) {
       assert.equal(key, d.toolResultHash, "tool_result_changed");
@@ -85,7 +92,7 @@ export function inspectSeats(run, game) {
     });
   }
   const reads = picks.filter((p) => p.calls > 1);
-  const followups = game.decisions.filter((d) => d.seat === "xiaoman").flatMap((d) => d.calls.slice(1));
+  const followups = game.decisions.filter((d) => d.seat === focus).flatMap((d) => d.calls.slice(1));
   return {
     picks,
     counts: {
@@ -258,6 +265,19 @@ export async function pair({ id, study, session, signal, guard, route, base, arc
     }),
   };
   try {
+    if (study === "player") {
+      return await trial({
+        db,
+        id,
+        base,
+        session: scoped,
+        row,
+        guard,
+        signal,
+        progress,
+        save: saveJson,
+      });
+    }
     await experiment(
       db,
       scoped,

@@ -108,6 +108,18 @@ export function compose(run: Run, e: GameEvent): PresentationCue {
           frame.layout = "reaction";
           frame.caption = name(actor) + "没有回答。";
           break;
+        case "offer":
+          frame.caption = "我愿把「" + card(a.item).title + "」交给你。你能答应替我保密吗？";
+          frame.detail = "对方接受后才会收到原件。调查结束前有效。";
+          portrait(a.to);
+          break;
+        case "accept":
+        case "decline": {
+          frame.sources.push({ eventId: a.offerId, label: "私下的提议" });
+          if (a.kind === "accept") exhibit(a.evidenceId, name(actor) + "承诺保密，接过物证");
+          else frame.caption = "我不能答应这件事。物证请你收好。";
+          break;
+        }
         case "give":
           exhibit(a.evidenceId, name(actor) + "私交给" + name(a.to));
           portrait(a.to);

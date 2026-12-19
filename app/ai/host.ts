@@ -45,7 +45,9 @@ export function hosted(sdk: HostedRuntime): Host {
       },
       scene,
       guide +
-        (turn.optionalCheck
+        (turn.lookup
+          ? " 需要核对历史证词、证物流转、约定或推算时间时，可调用 read_evidence 一次。已有足够信息可直接作答。"
+          : turn.optionalCheck
           ? " 你可自行决定是否调用 read_evidence，最多一次。已有信息足够时直接作答，需要核对原件或本席见过的流转记录时再查证。"
           : " 第一步先调用 read_evidence 核对原件一次，第二步依据结果完成决策。"),
       deps,

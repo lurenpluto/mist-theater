@@ -2,7 +2,7 @@
   "schema_version": 1,
   "did": "did:bns:mist-theater.lurenpluto",
   "name": "mist-theater",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "owner": "did:bns:lurenpluto",
   "author": "did:bns:lurenpluto",
   "show_name": "迷雾剧场",
@@ -20,8 +20,8 @@
       "en": "Mist Theater"
     },
     "summary": {
-      "zh-CN": "在雾港剧院跟看四席推理，翻阅不同视角的漫画，对照 AICC 与 xLLM 的演出。",
-      "en": "Watch four actors solve a mystery and replay each perspective as a comic."
+      "zh-CN": "选一名角色与三位 AI 同台，追问证词、交换物证、密投破案，再翻阅本场漫画。",
+      "en": "Take a seat alongside three AI actors, question witnesses, trade evidence and revisit the mystery as a comic."
     },
     "description": {},
     "icons": {},

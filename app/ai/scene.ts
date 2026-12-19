@@ -2,7 +2,8 @@ import { clueLine } from "../domain/content.ts";
 import type { Action, Audience, Proposal } from "../domain/session.ts";
 import { digest } from "../engine/hash.ts";
 import { type Production, type Run, schedule, visible } from "../engine/play.ts";
-import { facts, sharedExhibit } from "../engine/state.ts";
+import { crossCheck, desk } from "../play/desk.ts";
+import { canCite, facts, sharedExhibit } from "../engine/state.ts";
 
 export const studyVariants = ["mixed", "on-demand", "first", "on-demand-first"] as const;
 export type Variant = "aicc" | typeof studyVariants[number];
@@ -15,7 +16,9 @@ export type Answer = { move: string; line: string; cite: string; expression: str
 type Option = { code: string; label: string; action: Action; audience: Audience };
 export interface Turn {
   seat: string;
-  driver: Driver;
+  driver: Driver | "human";
+  lookup?: ReturnType<typeof crossCheck>;
+  quotes?: ReturnType<typeof desk>["claims"];
   optionalCheck?: boolean;
   prompt: string;
   hash: string;
@@ -68,7 +71,7 @@ export function prepare(run: Run): Turn {
   if (!slot || game.phase !== slot.phase) throw Error("不在可决策阶段");
   const seat = slot.beat.seat;
   const driver = game.seats[seat].kind;
-  if (driver !== "aicc" && driver !== "xllm") throw Error("该席由脚本控制");
+  if (driver !== "aicc" && driver !== "xllm" && driver !== "human") throw Error("该席由脚本控制");
   const { story, troupe } = play;
   const who = (id: string) => troupe.cast.find((c) => c.id === id)!;
   const name = (id: string) => who(id).name;
@@ -76,22 +79,24 @@ export function prepare(run: Run): Turn {
   const { secret, observations, wish } = story.roles[seat];
   const state = facts(run);
   const seen = state.views.get(seat)!;
-  const documents = [...seen.keys()].map((id) => story.evidence.find((e) => e.id === id)!).map((
-    e,
-    i,
-  ) => ({
-    key: "E" + (i + 1),
-    id: e.id,
-    title: e.title,
-    public: state.disclosed.has(e.id),
-    record: [clueLine(e.clue, name), e.caption].filter(Boolean).join(" "),
-    history: run.log.filter(({ event, frame }) =>
-      visible(event, { kind: "seat", seat }) && frame.exhibit === e.id
-    )
-      .map(({ event, frame }) =>
-        (event.audience.kind === "public" ? "公开" : "私下") + " · " + frame.title
-      ),
-  }));
+  const info = play.participation ? desk(run, seat, game.phase !== "opening") : undefined;
+  const documents = info?.documents ??
+    [...seen.keys()].map((id) => story.evidence.find((e) => e.id === id)!).map((
+      e,
+      i,
+    ) => ({
+      key: "E" + (i + 1),
+      id: e.id,
+      title: e.title,
+      public: state.disclosed.has(e.id),
+      record: [clueLine(e.clue, name), e.caption].filter(Boolean).join(" "),
+      history: run.log.filter(({ event, frame }) =>
+        visible(event, { kind: "seat", seat }) && frame.exhibit === e.id
+      )
+        .map(({ event, frame }) =>
+          (event.audience.kind === "public" ? "公开" : "私下") + " · " + frame.title
+        ),
+    }));
   const others = state.ids.filter((id) => id !== seat);
   const moves: Option[] = [];
   const add = (label: string, action: Action, seats?: string[]) =>
@@ -139,16 +144,43 @@ export function prepare(run: Run): Turn {
       }
       for (const doc of documents) {
         if (doc.public || state.holders.get(doc.id) !== seat) continue;
-        add("向全场出示" + doc.key, { kind: "publish", evidenceId: doc.id });
-        if (investigate) {
+        const deal = [...state.deals.values()].find((d) =>
+          d.item === doc.id && ["pending", "accepted"].includes(d.status)
+        );
+        const label = info ? doc.title : doc.key;
+        add(
+          (deal?.status === "accepted" ? "违约公开" : deal ? "撤回提议并公开" : "向全场出示") + label,
+          { kind: "publish", evidenceId: doc.id },
+        );
+        if (investigate && !deal) {
           for (const id of others) {
-            add("私交" + doc.key + "给" + name(id), { kind: "give", evidenceId: doc.id, to: id }, [
+            add("私交" + label + "给" + name(id), { kind: "give", evidenceId: doc.id, to: id }, [
               seat,
               id,
             ]);
+            if (
+              info &&
+              schedule(play).slice(game.revision + 1).some((s) =>
+                s.phase === "investigation" && s.beat.seat === id
+              )
+            ) {
+              add("以保密为条件，向" + name(id) + "提出交换「" + label + "」", {
+                kind: "offer",
+                item: doc.id,
+                to: id,
+              }, [seat, id]);
+            }
           }
         }
       }
+    }
+  }
+  if (info && game.phase === "investigation") {
+    for (const [offerId, d] of state.deals) {
+      if (d.status !== "pending" || d.to !== seat) continue;
+      const desc = name(d.from) + "的「" + story.evidence.find((e) => e.id === d.item)!.title + "」";
+      add("承诺保密，接过" + desc, { kind: "accept", offerId, evidenceId: d.item }, [seat, d.from]);
+      add("谢绝" + desc, { kind: "decline", offerId }, [seat, d.from]);
     }
   }
   const dialogue = game.phase === "opening" ? [] : run.log.flatMap(({ event: e, frame: f }) => {
@@ -160,8 +192,10 @@ export function prepare(run: Run): Turn {
       : "公开";
     const target = e.action.kind === "speak" && e.action.target ? " → " + name(e.action.target) : "";
     const sources = f.sources.map((s) => s.label).join("、");
+    const ref = info?.claims.find((c) => c.eventId === e.eventId);
     return [
-      scope + " · " + f.title + target + " · " + f.caption + (sources ? "（引用" + sources + "）" : ""),
+      (ref ? ref.key + " " : "") + scope + " · " + f.title + target + " · " + f.caption +
+      (sources ? "（引用" + sources + "）" : ""),
     ];
   });
   const expressions = actor.performance.expressions;
@@ -179,12 +213,30 @@ export function prepare(run: Run): Turn {
     私愿: wish,
     证物: documents.map((d) => [d.key, d.public ? "公开" : "未公开", d.title, d.record]),
     已见行动: dialogue,
-    本轮: goal,
+    ...(info
+      ? {
+        互动:
+          "其他人的证词可能撒谎，T 编号是原话，可在 cite 引用一条公开原话或公开物证。核实时间与说法，留意约定和失信。可隐瞒动机或虚张声势，不能伪造物证。交付、取证、承诺和出示必须选择对应动作，口头表示不算执行。私下交换须对方接受才交付。",
+        约定: info.deals.map((d) => [d.from, d.to, d.title, d.status, d.trust]),
+      }
+      : {}),
+    本轮: info && game.phase === "investigation"
+      ? "调查第" + (Math.floor((game.revision - 4) / 4) + 1) + "轮，共两轮。" + goal
+      : goal,
     选项: moves.map((m) => [m.code, m.label]),
     表情: expressions,
   });
   if (prompt.length > 5600) throw Error("超出单次上下文上限");
-  return { seat, driver, prompt, hash: digest(guide + prompt), expressions, moves, documents };
+  return {
+    seat,
+    driver,
+    prompt,
+    hash: digest(guide + prompt),
+    expressions,
+    moves,
+    documents,
+    ...(info ? { optionalCheck: true, lookup: crossCheck(info), quotes: info.claims } : {}),
+  };
 }
 
 export function schema(turn: Turn) {
@@ -198,7 +250,11 @@ export function schema(turn: Turn) {
       move: one(turn.moves.map((m) => m.code)),
       line: dialogue ? { type: "string" } : one([""]),
       cite: dialogue
-        ? one(["无", ...turn.documents.filter((d) => d.public).map((d) => d.key)])
+        ? one([
+          "无",
+          ...turn.documents.filter((d) => d.public).map((d) => d.key),
+          ...(turn.quotes ?? []).filter((c) => c.public).map((c) => c.key),
+        ])
         : one(["无"]),
       expression: one(turn.expressions),
     },
@@ -218,7 +274,12 @@ export function authorize(run: Run, requestId: string, answer: unknown): Proposa
   }
   const { action, audience } = option;
   const doc = turn.documents.find((d) => d.key === cite && d.public);
-  if (cite !== "无" && !doc) throw Error("private_reference");
+  const quote = turn.quotes?.find((c) => c.key === cite);
+  if (quote) {
+    const row = run.log.find((r) => r.event.eventId === quote.eventId)!;
+    if (!canCite(row.event, audience)) throw Error("private_reference");
+  }
+  if (cite !== "无" && !doc && !quote) throw Error("private_reference");
   if (action.kind !== "speak" && (line.trim() || cite !== "无")) throw Error("extra_dialogue");
   if (action.kind === "speak") {
     if (!line.trim() || Array.from(line).length > 80 || /[\r\n<>]/.test(line)) {
@@ -226,6 +287,7 @@ export function authorize(run: Run, requestId: string, answer: unknown): Proposa
     }
     action.text = line.trim();
     action.performance = { expression };
+    if (quote) action.references = [{ kind: "event", eventId: quote.eventId }];
     if (doc) {
       sharedExhibit(run, doc.id, audience);
       action.references = [{ kind: "evidence", evidenceId: doc.id }];

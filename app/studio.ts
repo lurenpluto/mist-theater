@@ -1,3 +1,4 @@
+import { stage } from "./play/server.ts";
 import { productions } from "./content/fogport/productions.ts";
 import { phases } from "./engine/frames.ts";
 import { replay, type Run } from "./engine/play.ts";
@@ -33,9 +34,9 @@ function library(db: Archive) {
   return page(
     "排演室",
     "本机制作",
-    `<div class="ribbon"><h1>排演室</h1><span class="view">0.2</span></div>
+    `<div class="ribbon"><h1>排演室</h1><span class="view">0.3</span></div>
  <p>每次行动自动存档。可随时离开，稍后从下方的场次恢复。切换视角仅影响阅读。</p>
- <div class="tools"><a href="/programme">查看人物与案情</a></div>
+ <div class="tools"><a class="primary" href="/play">选角入座 · 离线试玩</a><a href="/programme">查看人物与案情</a></div>
  <h2 class="subheading">新开一场</h2><div class="shelf">${choices}</div>
  <h2 class="subheading">我的存档</h2><div class="shelf">${history || "这里还没有演出。"}</div>`,
   );
@@ -75,6 +76,7 @@ function reader(db: Archive, url: URL) {
   const id = url.searchParams.get("id");
   if (!id) return library(db);
   const run = db.load(id);
+  if (run.play.participation) throw Error("请用入座入口重开");
   const view = url.searchParams.get("view") ?? "public";
   const current = views(run).find((v) => v.id === view);
   if (!current) throw Error("未知视角");
@@ -103,6 +105,7 @@ async function update(db: Archive, request: Request) {
     throw Error("开场请求无效");
   }
   let run = input ? db.create(input) : db.load(read("id"));
+  if (run.play.participation) throw Error("请用入座入口重开");
   const current = views(run).find((v) => v.id === view);
   if (!current) throw Error("未知视角");
   const oldSize = replay(run, current.view).frames.length;
@@ -131,6 +134,7 @@ async function update(db: Archive, request: Request) {
 }
 
 export function studio(db: Archive, programme: (r: Request) => Response) {
+  const play = stage(db, "local", undefined, true);
   const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "cache-control": "no-store",
@@ -143,6 +147,7 @@ export function studio(db: Archive, programme: (r: Request) => Response) {
     if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
       return new Response(null, { status: 403 });
     }
+    if (url.pathname === "/play") return play(request);
     if (url.pathname === "/programme") {
       return programme(new Request(new URL("/", url), { method: request.method }));
     }

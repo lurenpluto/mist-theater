@@ -42,6 +42,9 @@ export type Action =
   | { kind: "pass" }
   | { kind: "investigate"; evidenceId: EvidenceId }
   | { kind: "give"; evidenceId: EvidenceId; to: CharacterId }
+  | { kind: "offer"; item: EvidenceId; to: CharacterId }
+  | { kind: "accept"; offerId: string; evidenceId: EvidenceId }
+  | { kind: "decline"; offerId: string }
   | { kind: "publish"; evidenceId: EvidenceId }
   | { kind: "nominate"; target: CharacterId }
   | { kind: "vote"; target: CharacterId | null };

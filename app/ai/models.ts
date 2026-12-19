@@ -80,21 +80,21 @@ export function reason(error: unknown) {
   return typeof code === "string" && /^[a-zA-Z_]{2,48}$/.test(code) ? code : "inference_failed";
 }
 export function evidencePayload(turn: Turn) {
-  return JSON.stringify(
-    turn.documents.map(({ key, title, record, public: published, history }) => ({
-      key,
-      title,
-      record,
-      published,
-      history,
-    })),
-  );
+  const documents = turn.documents.map(({ key, title, record, public: published, history }) => ({
+    key,
+    title,
+    record,
+    published,
+    history,
+  }));
+  return JSON.stringify(turn.lookup ? { 证物: documents, ...turn.lookup } : documents);
 }
 export function evidenceReader(turn: Turn, trace: Trace, signal: AbortSignal) {
   return {
     spec: {
-      description:
-        "逐条核对本席可见的全部证物原件，返回原文、是否公开与本席看到的流转记录。无参数，限一次，不提供答案。",
+      description: turn.lookup
+        ? "核对本席见过的物证流转、历史证词原话、保密约定与按记录倒推的时间线。区分人物说法和记录。无参数，限一次。"
+        : "逐条核对本席可见的全部证物原件，返回原文、是否公开与本席看到的流转记录。无参数，限一次，不提供答案。",
       args_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
     },
     call(args: Record<string, unknown>) {
@@ -123,6 +123,7 @@ export async function infer(
   signal: AbortSignal,
   reserve: () => Promise<void>,
 ) {
+  if (turn.driver === "human") throw Error("human_turn");
   const response_format = {
     type: "json_schema",
     json_schema: { name: "theater_move", strict: true, schema: schema(turn) },

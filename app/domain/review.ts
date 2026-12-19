@@ -1,7 +1,7 @@
 import type { CharacterId, Evidence, EvidenceId, Mystery, Troupe } from "./content.ts";
 import type { Settlement } from "./session.ts";
 
-function minutes(time: string) {
+export function minutes(time: string) {
   if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) throw Error("无效时刻 " + time);
   const [hours, mins] = time.split(":").map(Number);
   return hours * 60 + mins;
@@ -20,7 +20,7 @@ export function candidates(people: CharacterId[], visible: Evidence[]): Characte
   if (recording && shift) {
     const times = recording.settings
       .filter((delay) => !timer || delay === timer.minutes)
-      .map((delay) => minutes(recording.playedAt) - delay);
+      .map((delay) => (minutes(recording.playedAt) - delay + 1440) % 1440);
     const operators = shift.slots.filter((slot) => times.includes(minutes(slot.at))).map((s) =>
       s.operator
     );

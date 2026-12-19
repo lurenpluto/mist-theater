@@ -1,3 +1,4 @@
+import { stage } from "../play/server.ts";
 import { gateway, loadSdk } from "./gateway.ts";
 import { type Experiment, experiment, type Session } from "./experiment.ts";
 import { reason } from "./models.ts";
@@ -20,7 +21,8 @@ const headers = {
 };
 const html = (body: string) => new Response(body, { headers });
 
-export function theater(db: Archive, base: string, auth: Access) {
+export function theater(db: Archive, base: string, auth: Access, owner = "installer") {
+  const play = stage(db, owner, auth.connect);
   let running: AbortController | undefined;
   let problem = "";
   let ticket = crypto.randomUUID();
@@ -65,6 +67,7 @@ export function theater(db: Archive, base: string, auth: Access) {
     }).join("");
     const action = running ? "stop" : "start";
     const intro = `<div class="ribbon"><h1>AI 排演室</h1><span class="view">仅限安装者</span></div>
+    <div class="tools"><a href="/ai/play">选角入座 · 与三位 AI 同台</a></div>
     <p>《最后一票》先由四席 AICC 演完，再让小满改用 xLLM 查证。将角色可见的案情与台词提交给 Zone 配置的模型。</p>
     <p>每批最多 38 次推理，每次最多 512 个输出 Token，不重试。会消耗账户 Credit，没有金额上限。停止后已发出的请求仍可能计费。</p>
     <div class="tools"><button id="run" class="primary">${
@@ -92,6 +95,7 @@ export function theater(db: Archive, base: string, auth: Access) {
       return new Response(null, { status: 403 });
     }
     try {
+      if (url.pathname === "/ai/play") return await play(request);
       if (request.method === "POST") {
         if (
           request.headers.get("x-mist-ticket") !== ticket ||
@@ -123,6 +127,7 @@ export function theater(db: Archive, base: string, auth: Access) {
         /^[a-z]+\.html$/.test(parts[4])
       ) {
         const run = db.load(parts[3]);
+        if (run.play.participation) return new Response(null, { status: 403 });
         return html(
           comic(db, run, parts[4].slice(0, -5), {
             nav:
@@ -155,5 +160,5 @@ export async function installed() {
   return theater(new Archive(base + "/theater.sqlite"), base + "/ai", {
     verify: (user) => api.owner(user, owner, instance),
     connect: () => api.service(owner, instance, token),
-  });
+  }, owner);
 }

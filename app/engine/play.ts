@@ -40,6 +40,7 @@ export interface Script {
 }
 
 export interface Production {
+  participation?: { seat: string | null; owner: string; mode: "practice" | "model" };
   drivers?: Record<string, "aicc" | "xllm">;
   troupe: Troupe;
   story: Mystery;
@@ -64,9 +65,13 @@ export interface Run {
 
 export type View = Replay["view"];
 
-export function schedule({ troupe, story, script }: Production) {
+export function schedule({ troupe, story, script, participation }: Production) {
   const slots: { phase: Phase; beat: Beat }[] = [];
-  for (const { id } of troupe.cast) {
+  const first = participation?.seat;
+  const cast = first
+    ? troupe.cast.toSorted((a, b) => Number(b.id === first) - Number(a.id === first))
+    : troupe.cast;
+  for (const { id } of cast) {
     slots.push({ phase: "opening", beat: { seat: id, kind: "speak", text: story.roles[id].opening } });
   }
   for (const phase of ["investigation", "confrontation"] as const) {

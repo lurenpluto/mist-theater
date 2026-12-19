@@ -22,6 +22,7 @@
     "test:ai": "deno test --no-remote --allow-read=app,.local,/opt/buckyos/libexec/buckyos-tool tools/sdk_test.ts",
     "simulate": "deno run --no-remote --no-prompt --allow-read=app,.local,/opt/buckyos/libexec/buckyos-tool --allow-write=.local tools/simulate.ts",
     "package": "node tools/prepare.mjs && /opt/buckyos/bin/buckyos --non-interactive pikg doctor dapp_meta && /opt/buckyos/bin/buckyos --non-interactive pikg build dapp_meta && /opt/buckyos/bin/buckyos --non-interactive pikg pack dapp_dist",
+    "play": "deno run --no-remote --no-prompt --allow-read=app,.local,/opt/buckyos/libexec/buckyos-tool --allow-write=.local --allow-net=127.0.0.1:3180,127.0.0.1:18788 tools/play.ts",
     "compare": "deno run --no-remote --no-prompt --allow-read=app,.local,/opt/buckyos/libexec/buckyos-tool --allow-write=.local --allow-net=127.0.0.1:3180 tools/compare.ts",
     "rehearse": "deno run --no-remote --allow-read=app,.local --allow-write=.local tools/rehearse.ts"
   }

@@ -3,10 +3,14 @@ import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Archive } from "../app/engine/store.ts";
 import { digest } from "../app/engine/hash.ts";
-import { metrics } from "../app/ai/experiment.ts";
+import { metrics, usage } from "../app/ai/experiment.ts";
+import { facts } from "../app/engine/state.ts";
+import { candidates } from "../app/domain/review.ts";
+import { providerCost } from "../app/ai/report.ts";
+import { trialNames } from "./player-trial.mjs";
 import { escape } from "../app/programme.ts";
 import { page } from "../app/reader/page.ts";
-import { cases, verifyGame } from "./ai-validation.mjs";
+import { cases, inspectSeats, verifyGame } from "./ai-validation.mjs";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
@@ -162,17 +166,236 @@ export function render(batches) {
   );
 }
 
+export function playerReview(db, history, base = ".local") {
+  assert.equal(history.study, "player");
+  assert.ok(history.pairs.length);
+  const seen = new Set(), games = new Set(), all = [], shows = [];
+  const driverName = (d) => d.driver === "xllm" ? "xLLM" : "AICC";
+  let free = 0;
+  const table = (head, rows) =>
+    `<div class="scroll"><table class="compare"><thead><tr>${
+      head.map((h) => "<th>" + h + "</th>").join("")
+    }</tr></thead><tbody>${
+      rows.map((r) => "<tr>" + r.map((x) => "<td>" + x + "</td>").join("") + "</tr>").join("")
+    }</tbody></table></div>`;
+  const actors = (decisions, by) =>
+    [...new Set(decisions.map(by))].map((label) => {
+      const group = decisions.filter((d) => by(d) === label);
+      const m = metrics(group);
+      return [
+        escape(label),
+        m.adopted,
+        m.requests,
+        n(m.totalTokens),
+        n(m.totalTokens === null ? null : Math.round(m.totalTokens / m.adopted)),
+        sec(m.medianMs),
+        m.citations,
+        m.tools,
+      ];
+    });
+  const labels = ["决策", "请求", "Token", "每步 Token", "中位耗时", "引用", "工具"];
+  for (const row of history.pairs) {
+    assert.ok(row.study === "player" && row.passed && uuid.test(row.id));
+    const dir = join(base, "ai", row.id);
+    const trace = read(join(dir, "trace.json"));
+    for (const k of ["model", "providerTag", "sdk", "account"]) {
+      assert.equal(trace[k], history.route[k]);
+    }
+    assert.equal(trace.study, history.study);
+    assert.equal(trace.caseId, row.caseId);
+    assert.deepEqual(
+      trace.games.map((g) => g.variant),
+      row.caseId === "last-vote" ? ["show", "seal"] : ["timer"],
+    );
+    assert.equal(row.verified.length, trace.games.length);
+    const before = all.length;
+    for (const [i, game] of trace.games.entries()) {
+      const v = row.verified[i];
+      assert.ok(uuid.test(game.id) && game.id === v.id && v.variant === game.variant);
+      assert.ok(!games.has(game.id));
+      games.add(game.id);
+      const run = db.load(game.id), { seat } = trace;
+      assert.equal(seat, row.caseId === "last-vote" ? "xiaoman" : "gu");
+      assert.equal(run.play.participation.seat, seat);
+      assert.equal(run.game.phase, "closed");
+      assert.equal(run.game.mystery.id, row.caseId);
+      const events = run.log.filter((r) => r.event.kind === "action");
+      const steps = events.filter((r) => r.event.actor !== seat);
+      assert.equal(events.length - steps.length, 5);
+      assert.equal(v.human, 5);
+      assert.equal(steps.length, game.decisions.length);
+      const cast = run.play.troupe.cast;
+      const lead = cast.find((c) => run.game.seats[c.id].kind === "xllm");
+      const { counts } = inspectSeats(run, game, lead.id);
+      assert.equal(counts.confirmed, metrics(game.decisions).tools);
+      for (const [j, d] of game.decisions.entries()) {
+        const { event: e, frame } = steps[j];
+        assert.deepEqual([
+          d.gameId,
+          d.seat,
+          d.acceptedEventId,
+          d.requestId,
+          d.action,
+          d.phase,
+          d.driver,
+          d.revision,
+        ], [
+          game.id,
+          e.actor,
+          e.eventId,
+          e.requestId,
+          e.action.kind,
+          frame.phase,
+          run.game.seats[e.actor].kind,
+          events.indexOf(steps[j]),
+        ]);
+        assert.ok(
+          d.source === "model" && !d.error && !d.rejectedTools && !d.late &&
+            d.calls.length === 1 + d.tools,
+        );
+        for (const c of d.calls) {
+          assert.ok(!c.error && !c.late);
+          if (c.taskId) {
+            assert.ok(!seen.has(c.taskId));
+            seen.add(c.taskId);
+          }
+          if (c.model) assert.equal(c.model, trace.model);
+          if (c.providerTag) assert.equal(c.providerTag, trace.providerTag);
+        }
+        if (e.action.kind === "speak") {
+          const count = e.action.references.length;
+          if (d.citations != null) assert.equal(d.citations, count);
+          d.citations = count;
+        }
+        all.push(d);
+      }
+      const m = metrics(game.decisions);
+      assert.deepEqual(
+        read(join(dir, game.variant + ".json")),
+        JSON.parse(JSON.stringify(usage(game))),
+      );
+      assert.deepEqual([m.requests, m.totalTokens, m.tools, m.adopted], [
+        v.usage.calls,
+        v.usage.totalTokens,
+        v.usage.tools,
+        v.usage.adopted,
+      ]);
+      const { disclosed, ids, deals } = facts(run);
+      const proof = candidates(ids, run.play.story.evidence.filter((e) => disclosed.has(e.id)));
+      const supported = proof.length === 1 && proof[0] === run.play.story.truth.responsible;
+      const tally = run.log.find((r) => r.event.kind === "tally").frame;
+      const result = run.log.find((r) => r.event.kind === "reveal").frame;
+      const root = "../replays/" + game.id + "/";
+      const reveal = events.filter((r) => r.event.action.kind === "publish").map(({ event, frame }) =>
+        `<a href="${root}public.html#${event.eventId}">${escape(frame.title)} · ${
+          escape(frame.caption)
+        } ↗</a>`
+      ).join("　");
+      const promises = [...deals.values()];
+      const credit = game.billing?.events === m.requests ? game.billing.credit : null;
+      assert.equal(credit ?? null, v.credit);
+      if (game.billing?.events === m.requests) free += game.billing.creditStatuses?.free ?? 0;
+      const label = (d) => cast.find((c) => c.id === d.seat).name + " · " + driverName(d);
+      const evidence = supported
+        ? "公开物证足以唯一定位"
+        : "单看公开物证仍有 " + proof.length + " 名人选";
+      const kept = promises.filter((d) => d.status === "kept").length,
+        broken = promises.filter((d) => d.status === "broken").length;
+      const title = escape(run.play.story.opening.title) + " · " + trialNames[game.variant];
+      shows.push({
+        title,
+        seconds: game.seconds,
+        m,
+        credit,
+        html: `<section><h2>${title}</h2><p>${escape(result.title)}　·　${
+          escape(tally.caption)
+        }　·　${evidence}</p>
+      <div class="strip">${reveal || "未出示新物证"}</div>
+      <p>${
+          promises.length
+            ? "保密提议 " + promises.length + " 次，守约 " + kept + " 次，违约 " + broken + " 次。"
+            : ""
+        }${escape(cast.find((c) => c.id === seat).name)}由固定输入代演，共 5 步。</p>
+      ${table(["角色", ...labels], actors(game.decisions, label))}
+      <small>输入 ${n(m.inputTokens)}　/　输出 ${n(m.outputTokens)}　·　供应商成本 ${
+          escape(providerCost(game.billing, m) ?? "未知")
+        }</small>
+      <div class="strip"><a href="${root}${seat}.html">入座漫画 ↗</a><a href="${root}public.html">观众漫画 ↗</a></div></section>`,
+      });
+    }
+    assert.equal(metrics(all.slice(before)).requests, row.requests);
+  }
+  const m = metrics(all);
+  return page(
+    "三席同台",
+    "实测复盘 · 含剧透",
+    `<style>
+  .scroll{overflow:auto}.compare td,.compare th{white-space:nowrap;padding-right:16px}.compare{margin:10px 0}
+  section{margin-top:24px;border-top:1px solid var(--line);padding-top:18px}
+  section h2,small{color:var(--gold)}p{margin:10px 0} .strip{flex-wrap:wrap} .strip a{overflow-wrap:anywhere}
+  </style><div class="ribbon"><h1>三席同台</h1><span class="view">${shows.length} 场 · ${m.adopted} 次决策</span></div>
+  <p>${escape(history.route.model)}　/　SDK ${
+      escape(history.route.sdk)
+    }　·　固定输入代演一席，三席走模型。</p>
+  ${
+      table(
+        ["场次", "耗时", "请求", "输入", "输出", "合计 Token", "Credit"],
+        shows.map(
+          (s) => [
+            s.title,
+            sec(s.seconds * 1000),
+            s.m.requests,
+            n(s.m.inputTokens),
+            n(s.m.outputTokens),
+            n(s.m.totalTokens),
+            escape(s.credit ?? "未知"),
+          ],
+        ),
+      )
+    }
+  <p>合计 ${n(m.totalTokens)} Token　·　${m.citations} 次原话或物证引用　·　${m.tools} 次工具调用</p>
+  ${
+      free
+        ? "<small>账单中 " + free + " / " + m.requests +
+          " 次请求标记为免费。供应商实际成本单独列在每场下方。</small>"
+        : ""
+    }
+  ${table(["模式", ...labels], actors(all, driverName))}
+  <p>角色与轮次不同，不能单凭均值判断模式优劣。各场独立开局。下方只根据投票前公开的物证推导候选人，未采用角色陈述和私人物证。</p>
+  ${shows.map((s) => s.html).join("")}`,
+  );
+}
+
+function renderPlayer(ids) {
+  assert.equal(ids.length, 1);
+  assert.match(ids[0], /^[0-9a-f]{16}$/);
+  const path = join(".local", "test-grant", ids[0]);
+  const end = read(path + ".json"), history = read(path + "-results.json");
+  assert.ok(
+    ["open", "auto"].includes(end.mode) && end.mode === history.mode && end.loggedOut &&
+      end.reason === "exhausted" && history.route.account === "user",
+  );
+  assert.equal(history.pairs.length, end.completed * history.cases.length);
+  const db = new Archive(".local/theater.sqlite", { readOnly: true });
+  try {
+    return playerReview(db, history);
+  } finally {
+    db.close();
+  }
+}
+
 if (import.meta.main) {
   const [caseId, ...ids] = process.argv.slice(2);
   try {
-    const batches = collect(ids, caseId);
-    const dest = ".local/ai/review-" + digest(batches.map((b) => b.id).join(",")).slice(0, 16) +
-      ".html";
-    writeFileSync(dest, render(batches), { mode: 0o600 });
+    const batches = caseId === "player" ? null : collect(ids, caseId);
+    const data = batches ? render(batches) : renderPlayer(ids);
+    const key = batches ? batches.map((b) => b.id).join(",") : "player/" + ids[0];
+    const dest = ".local/ai/review-" + digest(key).slice(0, 16) + ".html";
+    writeFileSync(dest, data, { mode: 0o600 });
     console.log(dest);
   } catch {
     console.error(
-      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs last-vote <授权编号> [更多编号]",
+      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs player <授权编号> 或 last-vote <授权编号> [更多编号]",
     );
     process.exitCode = 1;
   }

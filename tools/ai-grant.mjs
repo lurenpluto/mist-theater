@@ -7,6 +7,7 @@ import { commands, control, requireValid } from "../../buckyos-app-cookbook/tool
 import { password, zoneCheck } from "../../buckyos-app-cookbook/tools/pikg-delivery/runtime.mjs";
 import { gateway, loadSdk } from "../app/ai/gateway.ts";
 import { limits, modelInfo, reason } from "../app/ai/models.ts";
+import { trialNames } from "./player-trial.mjs";
 import { studyLabel } from "../app/ai/scene.ts";
 import { digest } from "../app/engine/hash.ts";
 import { baseline, budget, cases, pair, saveJson } from "./ai-validation.mjs";
@@ -18,6 +19,7 @@ const help = `在迷雾剧场根目录运行 node tools/ai-grant.mjs <命令>
   auto    本机隐藏登录一次，直接跑完，默认 1 批
   open    登录并等待控制命令，未指定批数时只读
   选项    --case last-vote|empty-stage|both   --minutes 1..1440   --batches 1..9999
+  --study player    真人席用固定输入，三席模型。首案公开与保密两场，次案时间线一场，两案共限 64 次请求
   --study xiaoman   《最后一票》四场，查证策略与调查顺序分别对照，共用开场，每批最多 71 次推理
   status ID | check ID | run ID | stop ID | report ID
 默认按指定案件先全席 AICC 再小满 xLLM。auto 和获准的 run 会消耗真实额度。`;
@@ -48,7 +50,9 @@ export function planFor([command, ...args]) {
   const choice = values.case ?? "last-vote";
   requireValid(choice === "both" || Object.hasOwn(cases, choice));
   const study = values.study;
-  requireValid(study === undefined || (study === "xiaoman" && choice === "last-vote"));
+  requireValid(
+    study === undefined || study === "player" || (study === "xiaoman" && choice === "last-vote"),
+  );
   const ids = Object.freeze(choice === "both" ? Object.keys(cases) : [choice]);
   return Object.freeze({
     command,
@@ -155,7 +159,7 @@ export function adapter(plan, { login, pin, version, base, archive, output = pri
     return r;
   };
   const job = {
-    name: "mist-theater/" + plan.ids.join("+") + (plan.study ? "/xiaoman" : ""),
+    name: "mist-theater/" + plan.ids.join("+") + (plan.study ? "/" + plan.study : ""),
     writes: plan.ids.length,
     modelRequests: plan.ids.reduce((sum, id) => sum + budget(id, plan.study), 0),
     prepare: ({ get }) => get("/route"),
@@ -326,13 +330,32 @@ async function summary(id) {
     });
     if (row.verified.length) {
       console.table(row.verified.map((g) => ({
-        "场次": row.study ? studyLabel(g.variant) : g.variant === "mixed" ? "小满 xLLM" : "全席 AICC",
+        "场次": row.study === "player"
+          ? trialNames[g.variant]
+          : row.study
+          ? studyLabel(g.variant)
+          : g.variant === "mixed"
+          ? "小满 xLLM"
+          : "全席 AICC",
         "结局": g.outcome,
         "请求": g.usage.calls,
         "查证": g.usage.tools,
-        "重复结果": g.evidenceAudit?.repeated ?? "未知",
+        ...(row.study === "player"
+          ? {
+            "固定输入步数": g.human,
+            "模型决策": g.usage.adopted,
+            "输入 Token": g.usage.inputTokens.reported === g.usage.calls
+              ? g.usage.inputTokens.known
+              : "未知",
+            "输出 Token": g.usage.outputTokens.reported === g.usage.calls
+              ? g.usage.outputTokens.known
+              : "未知",
+          }
+          : {
+            "重复结果": g.evidenceAudit?.repeated ?? "未知",
+            "小满 Token": g.xiaoman?.totalTokens ?? "未知",
+          }),
         "Token": g.usage.totalTokens ?? "未知",
-        "小满 Token": g.xiaoman?.totalTokens ?? "未知",
         "决策中位 ms": g.usage.decisionMs.median ?? "未知",
         "Credit": g.credit ?? "未知",
         "需复核": g.warnings.join(" "),
@@ -391,7 +414,11 @@ async function main() {
         : site.zone + " · " + site.owner + " · 本机普通用户，计划使用 llm.chat。",
     );
     console.error(
-      plan.study ? "小满四场对照，每轮或按需查证，老魏或小满先手，共用开场。" : "固定案件",
+      plan.study === "player"
+        ? "真人席自动验收，固定输入与三名模型演员。"
+        : plan.study
+        ? "小满四场对照，每轮或按需查证，老魏或小满先手，共用开场。"
+        : "固定案件",
       plan.ids.map((id) => id === "last-vote" ? "《最后一票》" : "《空台报幕》").join("、"),
       plan.minutes + " 分钟",
       plan.batches + " 批，最多 " + plan.batches * setup.job.modelRequests + " 次推理。",

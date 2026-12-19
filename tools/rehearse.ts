@@ -12,10 +12,13 @@ export function exportRun(db: Archive, run: Run, directory = root) {
   const { game, play } = run;
   const dir = directory + "/" + game.id;
   mkdirSync(dir, { recursive: true });
-  const links = views(run).map(({ id, label }) => {
-    writeFileSync(dir + "/" + id + ".html", comic(db, run, id));
-    return `<a href="${id}.html">${label}</a>`;
-  }).join("");
+  const player = play.participation;
+  const links = views(run).filter((v) => !player || v.id === "public" || v.id === player.seat).map(
+    ({ id, label }) => {
+      writeFileSync(dir + "/" + id + ".html", comic(db, run, id));
+      return `<a href="${id}.html">${label}</a>`;
+    },
+  ).join("");
   const ticket = `<div class="ticket"><small>${
     phases[game.phase]
   }　·　${game.revision} 次行动</small><h2>${escape(play.story.opening.title)}</h2>

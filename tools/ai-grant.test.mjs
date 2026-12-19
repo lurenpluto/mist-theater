@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { control, createGrant } from "../../buckyos-app-cookbook/tools/test-grant/grant.mjs";
 import { loadSdk } from "../app/ai/gateway.ts";
 import { Archive } from "../app/engine/store.ts";
+import { playerReview } from "./ai-review.mjs";
 import { inspectSeats } from "./ai-validation.mjs";
 import { adapter, launch, offline, planFor, readGrant } from "./ai-grant.mjs";
 
@@ -266,6 +267,70 @@ test("小满四场独立对照，首席拿底片，重用开场只算一次，�
     assert.match(report, always ? /120 → 120 Token/ : /120 → 60 Token/);
     assert.equal(report.match(/xiaoman\.html#/g).length, 12);
     assert.doesNotMatch(JSON.stringify(p), /模拟台词|前厅留影相纸/);
+  }
+});
+
+test("真人入座的固定输入只向三席派发推理，两案限 64 次，导出物仅含本人及观众", async (t) => {
+  const f = fixture(t, ["auto", "--study", "player", "--case", "both"]);
+  const chat = f.conn.session.chat;
+  f.conn.session.chat = async (...args) => {
+    const reply = await chat(...args);
+    const content = reply.message.content[0];
+    if (content.type === "text") {
+      const answer = JSON.parse(content.text);
+      if (answer.line) content.text = JSON.stringify({ ...answer, cite: "E1" });
+    }
+    return reply;
+  };
+  const closed = await f.run();
+  const { id } = await f.ready;
+  assert.deepEqual([closed.reservedModelRequests, closed.completed, closed.loggedOut, f.state.calls], [
+    64,
+    1,
+    true,
+    64,
+  ]);
+  const history = f.result(id, "-results");
+  const { pairs } = history;
+  const db = new Archive(join(f.base, "database.sqlite"), { readOnly: true });
+  try {
+    const report = playerReview(db, history, f.base);
+    assert.match(report, /固定输入代演一席/);
+    assert.match(report, /17 次工具调用/);
+    assert.match(report, /36 次原话或物证引用/);
+    assert.match(report, /公开物证足以唯一定位/);
+    assert.match(report, /单看公开物证仍有 4 名人选/);
+    assert.equal(report.match(/public\.html">观众漫画/g).length, 3);
+    assert.doesNotMatch(report, /模拟台词|director\.html/);
+    const bad = structuredClone(history);
+    bad.pairs[0].verified[0].usage.calls++;
+    assert.throws(() => playerReview(db, bad, f.base));
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(pairs.map((r) => [r.study, r.passed, r.adopted, r.requests, r.tools]), [[
+    "player",
+    true,
+    32,
+    44,
+    12,
+  ], ["player", true, 15, 20, 5]]);
+  assert.deepEqual(pairs.flatMap((r) => r.verified.map((v) => [v.variant, v.human])), [["show", 5], [
+    "seal",
+    5,
+  ], ["timer", 5]]);
+  for (const r of pairs) {
+    const role = r.caseId === "last-vote" ? "xiaoman" : "gu";
+    const trace = JSON.parse(readFileSync(join(f.base, "ai", r.id, "trace.json"), "utf8"));
+    for (const g of r.verified) {
+      const dir = join(f.base, "replays", g.id);
+      assert.deepEqual(readdirSync(dir).sort(), [role + ".html", "index.html", "public.html"].sort());
+      const decisions = trace.games.find((x) => x.id === g.id).decisions;
+      assert.ok(decisions.every((d) => d.seat !== role && d.source === "model"));
+      assert.equal(decisions.filter((d) => d.citations === 1).length, 12);
+      assert.ok(decisions.some((d) => d.driver === "xllm"));
+      assert.ok(decisions.some((d) => d.driver === "aicc"));
+    }
   }
 });
 

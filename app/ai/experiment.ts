@@ -223,6 +223,7 @@ export async function experiment(
       while (run.game.phase !== "closed") {
         batch.throwIfAborted();
         const turn = prepare(run);
+        if (turn.driver === "human") throw Error("wrong_driver");
         const optional = optionalCheck(variant) && turn.driver === "xllm";
         if (optional) turn.optionalCheck = true;
         const reuseKey = study && run.game.phase === "opening"

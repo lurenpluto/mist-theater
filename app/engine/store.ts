@@ -106,11 +106,11 @@ export class Archive {
     });
   }
 
-  list(): Listing[] {
+  list(owner?: string): Listing[] {
     return this.db.prepare(`SELECT id, json_extract(play,'$.story.opening.title') title,
       json_extract(play,'$.script.name') script, json_extract(game,'$.phase') phase,
-      json_extract(game,'$.revision') revision, startedAt FROM shows ORDER BY rowid DESC`)
-      .all() as unknown as Listing[];
+      json_extract(game,'$.revision') revision, startedAt FROM shows WHERE json_extract(play,'$.participation.owner') IS ? ORDER BY rowid DESC`)
+      .all(owner ?? null) as unknown as Listing[];
   }
 
   load(id: string): Run {
@@ -152,12 +152,13 @@ export class Archive {
     });
   }
 
-  images(book: Replay) {
+  images(book: Pick<Replay, "frames">, from = 0) {
     const images: Record<string, string> = {};
     const get = this.db.prepare("SELECT webp FROM assets WHERE digest=?");
-    for (const { panels } of book.frames) {
+    const sent = new Set(book.frames.slice(0, from).flatMap((f) => f.panels.map((p) => p.image?.id)));
+    for (const { panels } of book.frames.slice(from)) {
       for (const { image } of panels) {
-        if (!image || images[image.id]) continue;
+        if (!image || sent.has(image.id) || images[image.id]) continue;
         const bytes = get.get(image.digest)?.webp;
         if (!(bytes instanceof Uint8Array) || digest(bytes) !== image.digest) continue;
         images[image.id] = "data:image/webp;base64," + Buffer.from(bytes).toString("base64");

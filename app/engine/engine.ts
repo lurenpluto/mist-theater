@@ -37,7 +37,9 @@ export function start(play: Play): Run {
       const driver = play.drivers?.[c.id];
       return [
         c.id,
-        driver
+        play.participation?.seat === c.id
+          ? { kind: "human" as const, principalId: play.participation.owner }
+          : driver
           ? { kind: driver, strategy: script.id }
           : { kind: "script" as const, scriptId: script.id + "/" + c.id },
       ];
