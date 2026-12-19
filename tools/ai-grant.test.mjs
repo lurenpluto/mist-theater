@@ -7,6 +7,7 @@ import { control, createGrant } from "../../buckyos-app-cookbook/tools/test-gran
 import { loadSdk } from "../app/ai/gateway.ts";
 import { Archive } from "../app/engine/store.ts";
 import { playerReview } from "./ai-review.mjs";
+import { contextReview, pairedStats, sources } from "./context-trial.mjs";
 import { inspectSeats } from "./ai-validation.mjs";
 import { adapter, launch, offline, planFor, readGrant } from "./ai-grant.mjs";
 
@@ -115,7 +116,7 @@ test("拦截网络，用发行版 SDK 将一次登录、两次轮换、两批 76
     globalThis.fetch = raw;
   }
 });
-function fixture(t, args) {
+function fixture(t, args, source) {
   const base = mkdtempSync(join(tmpdir(), "mist-grant-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const controller = new AbortController();
@@ -139,6 +140,7 @@ function fixture(t, args) {
   const log = [];
   const ready = Promise.withResolvers();
   const setup = adapter(plan, {
+    source,
     output: (msg) => log.push(msg),
     login: () => {
       state.login++;
@@ -179,6 +181,10 @@ test("CLI 只接受固定案件和有界批数，控制命令不能改计划", (
       ["run", "1111111111111111", "--case", "empty-stage"],
       ["auto", "--password", "stub"],
       ["open", "--study", "other"],
+      ["open", "--source", "2222222222222222"],
+      ["auto", "--study", "context"],
+      ["auto", "--study", "context", "--source", "../x"],
+      ["open", "--study", "context", "--source", "1111111111111111", "--case", "last-vote"],
       ["open", "--study", "xiaoman", "--case", "both"],
       ["auto", "--study", "xiaoman", "--case", "empty-stage"],
       ["run", "1111111111111111", "--study", "xiaoman"],
@@ -267,6 +273,121 @@ test("小满四场独立对照，首席拿底片，重用开场只算一次，�
     assert.match(report, always ? /120 → 120 Token/ : /120 → 60 Token/);
     assert.equal(report.match(/xiaoman\.html#/g).length, 12);
     assert.doesNotMatch(JSON.stringify(p), /模拟台词|前厅留影相纸/);
+  }
+});
+
+test("只从已结束的两案试玩重演。两条后续落库，十四组同局面对照隔离，续答全部计入", async (t) => {
+  const previous = fixture(t, ["auto", "--study", "player", "--case", "both"]);
+  await previous.run();
+  const sourceId = (await previous.ready).id;
+  const file = join(previous.base, "database.sqlite");
+  const snapshot = sources(previous.base, file, sourceId);
+  const args = ["auto", "--study", "context", "--source", sourceId];
+  assert.throws(() => fixture(t, args));
+  assert.throws(() => fixture(t, args, { ...snapshot, grant: "0000000000000000" }));
+  const f = fixture(t, args, snapshot);
+  const chat = f.conn.session.chat;
+  const keys = new Set();
+  f.conn.session.chat = async (q, signal) => {
+    assert.ok(!keys.has(q.idempotency_key));
+    keys.add(q.idempotency_key);
+    const r = await chat(q, signal);
+    r.usage = { input_tokens: 7, output_tokens: 2, total_tokens: 9 };
+    return r;
+  };
+  const end = await f.run();
+  assert.deepEqual([end.reservedModelRequests, end.completed, end.loggedOut, keys.size], [
+    76,
+    1,
+    true,
+    76,
+  ]);
+  const { id } = await f.ready;
+  const history = f.result(id, "-results");
+  assert.equal(history.source, sourceId);
+  assert.deepEqual(
+    history.pairs.map((r) => [r.passed, r.adopted, r.requests, r.tools, r.knownTokens]),
+    [[true, 34, 60, 26, 540], [true, 8, 16, 8, 144]],
+  );
+  assert.throws(() => sources(f.base, join(f.base, "database.sqlite"), id));
+  assert.deepEqual(sources(previous.base, file, sourceId), snapshot);
+  const traces = history.pairs.map((row) =>
+    JSON.parse(readFileSync(join(f.base, "ai", row.id, "trace.json"), "utf8"))
+  );
+  const all = traces.flatMap((t) => t.groups);
+  const totals = pairedStats(all);
+  assert.deepEqual([
+    totals.full.firstInput,
+    totals.full.firstTokens,
+    totals.full.followup,
+    totals.compact.totalTokens,
+    totals.same,
+  ], [98, 126, 126, 252, 14]);
+  const change = structuredClone(all);
+  const short = change.find((g) => g.variant === "compact").decisions;
+  short[0].calls.pop();
+  short[0].tools = 0;
+  assert.deepEqual([pairedStats(change).cheaper, pairedStats(change).skipped], [1, 1]);
+  assert.deepEqual(pairedStats(change).byLookup, [
+    { label: "仅完整组查证", pairs: 1, full: 18, compact: 9 },
+    { label: "两组都查证", pairs: 13, full: 234, compact: 234 },
+  ]);
+  delete short[0].calls[0].totalTokens;
+  assert.equal(pairedStats(change).byLookup[0].compact, null);
+  assert.equal(pairedStats(change).cheaper, null);
+  short[0].baseHash = "stale";
+  assert.throws(() => pairedStats(change));
+  const [show, seal] = traces[0].groups;
+  assert.equal(show.prefix, seal.prefix);
+  assert.deepEqual(show.parent, seal.parent);
+  assert.equal(show.parent.gameId, snapshot.seeds.show.id);
+  assert.notEqual(show.id, seal.id);
+  const db = new Archive(join(f.base, "database.sqlite"), { readOnly: true });
+  try {
+    assert.equal(db.list("trial").length, 2);
+    const summary = contextReview(history, snapshot, f.base, db);
+    assert.match(summary, /14 对独立决策/);
+    assert.match(summary, /原始三场的 14 个决策点/);
+    assert.match(summary, /合成回执/);
+    assert.doesNotMatch(summary, /director\.html|模拟台词/);
+    const bad = structuredClone(history);
+    bad.pairs[1].verified[1].usage.calls++;
+    assert.throws(() => contextReview(bad, snapshot, f.base, db));
+    for (const branch of [show, seal]) {
+      const run = db.load(branch.id);
+      assert.equal(run.game.revision, 21);
+      assert.equal(
+        run.log.filter((r) => r.event.kind === "action")[12].event.action.kind,
+        branch === show ? "publish" : "pass",
+      );
+      assert.equal(branch.decisions.length, 7);
+      assert.deepEqual(readdirSync(join(f.base, "replays", branch.id)).sort(), [
+        "index.html",
+        "public.html",
+        "xiaoman.html",
+      ]);
+    }
+  } finally {
+    db.close();
+  }
+  for (const [index, trace] of traces.entries()) {
+    const [f, c] = trace.groups.slice(-2);
+    assert.equal(f.decisions.length, index ? 4 : 10);
+    assert.equal(f.decisions.length, c.decisions.length);
+    const [first, second] = history.pairs[index].verified.slice(-2);
+    assert.equal(first.firstTokens, second.firstTokens);
+    assert.equal(first.firstTokens * 2, second.usage.totalTokens);
+    for (const [i, d] of f.decisions.entries()) {
+      const other = c.decisions[i];
+      assert.equal(d.inputHash, other.baseHash);
+      assert.notEqual(d.inputHash, other.inputHash);
+      assert.equal(d.toolResultHash, other.toolResultHash);
+      assert.equal(d.choice, other.choice);
+      assert.deepEqual([d.rank, other.rank], [i % 2, 1 - i % 2]);
+      assert.equal(d.revision, other.revision);
+      assert.equal(d.seat, other.seat);
+      assert.equal(d.driver, "xllm");
+    }
   }
 });
 

@@ -7,6 +7,7 @@ import { commands, control, requireValid } from "../../buckyos-app-cookbook/tool
 import { password, zoneCheck } from "../../buckyos-app-cookbook/tools/pikg-delivery/runtime.mjs";
 import { gateway, loadSdk } from "../app/ai/gateway.ts";
 import { limits, modelInfo, reason } from "../app/ai/models.ts";
+import { contextNames, sources } from "./context-trial.mjs";
 import { trialNames } from "./player-trial.mjs";
 import { studyLabel } from "../app/ai/scene.ts";
 import { digest } from "../app/engine/hash.ts";
@@ -19,6 +20,7 @@ const help = `在迷雾剧场根目录运行 node tools/ai-grant.mjs <命令>
   auto    本机隐藏登录一次，直接跑完，默认 1 批
   open    登录并等待控制命令，未指定批数时只读
   选项    --case last-vote|empty-stage|both   --minutes 1..1440   --batches 1..9999
+  --study context --source ID    使用一批已完成的两案 player 实测。两条分支及 14 组同局面查证对照，每批最多 76 次推理
   --study player    真人席用固定输入，三席模型。首案公开与保密两场，次案时间线一场，两案共限 64 次请求
   --study xiaoman   《最后一票》四场，查证策略与调查顺序分别对照，共用开场，每批最多 71 次推理
   status ID | check ID | run ID | stop ID | report ID
@@ -36,6 +38,7 @@ export function planFor([command, ...args]) {
     tokens: true,
     options: {
       study: { type: "string" },
+      source: { type: "string" },
       case: { type: "string" },
       minutes: { type: "string" },
       batches: { type: "string" },
@@ -47,17 +50,25 @@ export function planFor([command, ...args]) {
     requireValid(/^[1-9]\d{0,3}$/.test(v) && Number(v) <= maximum);
     return Number(v);
   };
-  const choice = values.case ?? "last-vote";
+  const context = values.study === "context";
+  const choice = values.case ?? (context ? "both" : "last-vote");
+  requireValid(
+    context
+      ? choice === "both" && /^[0-9a-f]{16}$/.test(values.source ?? "")
+      : values.source === undefined,
+  );
   requireValid(choice === "both" || Object.hasOwn(cases, choice));
   const study = values.study;
   requireValid(
-    study === undefined || study === "player" || (study === "xiaoman" && choice === "last-vote"),
+    context || study === undefined || study === "player" ||
+      (study === "xiaoman" && choice === "last-vote"),
   );
   const ids = Object.freeze(choice === "both" ? Object.keys(cases) : [choice]);
   return Object.freeze({
     command,
     ids,
     study,
+    ...(context ? { source: values.source } : {}),
     minutes: number(values.minutes, choice === "both" ? 60 : 30, 1440),
     batches: number(values.batches, command === "open" ? 0 : 1, 9999),
   });
@@ -134,12 +145,17 @@ export function offline(lib) {
   };
 }
 
-export function adapter(plan, { login, pin, version, base, archive, output = print }) {
+export function adapter(
+  plan,
+  { login, pin, version, base, archive, output = print, source: setupSource },
+) {
+  if (plan.study === "context") requireValid(setupSource?.grant === plan.source);
   let connection, selected, batch = 0, step = 0;
   const history = {
     mode: plan.command,
     version,
     study: plan.study,
+    source: plan.source,
     cases: plan.ids,
     baseline: baseline(),
     pairs: [],
@@ -196,6 +212,7 @@ export function adapter(plan, { login, pin, version, base, archive, output = pri
         const result = await pair({
           id,
           study: plan.study,
+          source: setupSource,
           session: connection.session,
           signal,
           guard: () => {
@@ -330,17 +347,25 @@ async function summary(id) {
     });
     if (row.verified.length) {
       console.table(row.verified.map((g) => ({
-        "场次": row.study === "player"
+        "场次": row.study === "context"
+          ? contextNames[g.variant]
+          : row.study === "player"
           ? trialNames[g.variant]
           : row.study
           ? studyLabel(g.variant)
           : g.variant === "mixed"
           ? "小满 xLLM"
           : "全席 AICC",
-        "结局": g.outcome,
+        "结局": g.outcome === "paired" ? "同局面" : g.outcome,
         "请求": g.usage.calls,
         "查证": g.usage.tools,
-        ...(row.study === "player"
+        ...(row.study === "context"
+          ? {
+            "首轮 Token": g.firstTokens ?? "未知",
+            "引用": g.citations,
+            "提名与密票": g.correct + "/" + g.questions,
+          }
+          : row.study === "player"
           ? {
             "固定输入步数": g.human,
             "模型决策": g.usage.adopted,
@@ -406,6 +431,9 @@ async function main() {
       version: site.version,
       base: demo ? ".local/grant-demo" : ".local",
       archive: demo ? ":memory:" : ".local/theater.sqlite",
+      source: plan.study === "context"
+        ? sources(directory, ".local/theater.sqlite", plan.source)
+        : undefined,
     });
     console.error(
       "脚本基准 4/4 通过。",
@@ -414,7 +442,9 @@ async function main() {
         : site.zone + " · " + site.owner + " · 本机普通用户，计划使用 llm.chat。",
     );
     console.error(
-      plan.study === "player"
+      plan.study === "context"
+        ? "来源 " + plan.source + " · 对质前分支两场，14 对 xLLM 上下文对照。"
+        : plan.study === "player"
         ? "真人席自动验收，固定输入与三名模型演员。"
         : plan.study
         ? "小满四场对照，每轮或按需查证，老魏或小满先手，共用开场。"

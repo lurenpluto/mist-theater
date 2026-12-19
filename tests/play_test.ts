@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { prepare } from "../app/ai/scene.ts";
+import { prepare, schema } from "../app/ai/scene.ts";
+import { evidencePayload } from "../app/ai/models.ts";
 import { theater } from "../app/ai/service.ts";
 import { castGame, partner, perspective, submit } from "../app/play/game.ts";
 import { crossCheck, desk } from "../app/play/desk.ts";
@@ -29,6 +30,46 @@ function until(db: Archive, run: Run, revision: number) {
   while (run.game.revision < revision) run = step(db, run, /沉默/);
   return run;
 }
+
+Deno.test("跨库存档分支只复制可见前缀和素材。旧请求幂等，续演与原局隔离", () => {
+  const source = new Archive(":memory:"), target = new Archive(":memory:");
+  try {
+    const id = open(source, source.create(play("xiaoman"))).game.id;
+    const start = source.load(id);
+    step(source, start, /公开陈述/, "后续消息不能穿过分支。");
+    const original = source.load(id);
+    assert.throws(() => target.fork(source, id, 4, "other"), /no_access/);
+    for (const invalid of [-1, 0.5, 5, 10]) {
+      assert.throws(() => target.fork(source, id, invalid, user), /invalid_checkpoint/);
+    }
+    const run = target.fork(source, id, 4, user);
+    const newId = run.game.id;
+    assert.notEqual(newId, id);
+    assert.deepEqual(run.game.parent, { gameId: id, throughEvent: start.log.at(-1)!.event.eventId });
+    assert.deepEqual(
+      run.log,
+      start.log.map(({ event, frame }) => ({ event: { ...event, gameId: newId }, frame })),
+    );
+    assert.deepEqual(run.play, start.play);
+    assert.equal(prepare(run).hash, prepare(start).hash);
+    assert.throws(() => prepare(run, "compact"), /context_requires_tool/);
+    assert.doesNotMatch(JSON.stringify(run), /后续消息不能穿过分支/);
+    const request = run.log.filter((r) => r.event.kind === "action")[2].event;
+    assert.ok(request.kind === "action");
+    const input = { gameId: newId, requestId: request.requestId, expectedRevision: 2 };
+    assert.deepEqual(target.step(input), run);
+    assert.throws(() => target.step({ ...input, expectedRevision: 0 }), /不同进度/);
+    const next = step(target, run, /沉默/);
+    assert.equal(next.game.revision, 5);
+    assert.equal(JSON.stringify(target.load(newId)), JSON.stringify(next));
+    assert.deepEqual(source.load(id), original);
+    assert.equal(target.list(user).length, 1);
+    assert.equal(target.fork(target, newId, 0, user).game.phase, "opening");
+  } finally {
+    source.close();
+    target.close();
+  }
+});
 
 Deno.test("两案四人任选与旁观，逐步读档，密票和私愿按视角复现", async () => {
   const db = new Archive(":memory:");
@@ -121,6 +162,33 @@ Deno.test("相纸换承诺，接受才移交，两人可见。拒绝、过期、
       assert.ok(!replay(run, { kind: "public" }).frames.some((f) => f.caption.includes("替我保密")));
       assert.deepEqual(desk(run, "gu"), desk(loaded, "gu"));
     }
+  } finally {
+    db.close();
+  }
+});
+
+Deno.test("精简上下文保留本席记忆与行动，早期原话仍可查证，别人私聊在两种模式均不可见", () => {
+  const db = new Archive(":memory:");
+  try {
+    let r = open(db, db.create(play("xiaoman")));
+    r = step(db, r, /私聊.*沈岚/, "只有小满和沈岚知道蓝色戏服。");
+    r = step(db, r, /私聊.*顾团长/, "请记住那把红伞。");
+    while (r.game.revision < 10) r = step(db, r, /公开陈述/, "对一对时间。");
+    const a = prepare(r), b = prepare(r, "compact");
+    assert.equal(b.seat, "gu");
+    assert.equal(b.driver, "xllm");
+    const full = JSON.parse(a.prompt), short = JSON.parse(b.prompt);
+    assert.deepEqual(short.已见行动, full.已见行动.slice(-3));
+    assert.deepEqual(short.证物, full.证物.map((d: string[]) => d.slice(0, 3)));
+    assert.deepEqual(short.亲历, full.亲历);
+    assert.deepEqual(short.秘密, full.秘密);
+    assert.deepEqual(schema(a), schema(b));
+    assert.deepEqual(a.moves, b.moves);
+    assert.match(a.prompt, /那把红伞/);
+    assert.doesNotMatch(b.prompt, /那把红伞/);
+    assert.match(evidencePayload(b), /那把红伞/);
+    assert.equal(evidencePayload(b), evidencePayload(a));
+    assert.doesNotMatch(a.prompt + b.prompt + evidencePayload(b), /蓝色戏服/);
   } finally {
     db.close();
   }

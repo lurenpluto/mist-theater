@@ -12,12 +12,15 @@ import { replay } from "../app/engine/play.ts";
 import { advance } from "../app/engine/rehearse.ts";
 import { Archive } from "../app/engine/store.ts";
 import { views } from "../app/reader/page.ts";
+import { contextBudget, contextTrial } from "./context-trial.mjs";
 import { trial } from "./player-trial.mjs";
 import { exportRun } from "./rehearse.ts";
 
 export const cases = Object.freeze({ "last-vote": 17, "empty-stage": 16 });
 export const budget = (id, study) =>
-  study === "player"
+  study === "context"
+    ? contextBudget[id]
+    : study === "player"
     ? ({ "last-vote": 44, "empty-stage": 20 })[id]
     : study === "xiaoman" && id === "last-vote"
     ? studyCalls
@@ -223,7 +226,9 @@ export function verifyGame(db, game, id, dir, seen, opening) {
   return { verified, picks };
 }
 
-export async function pair({ id, study, session, signal, guard, route, base, archive, progress }) {
+export async function pair(
+  { id, study, session, signal, guard, route, base, archive, progress, source },
+) {
   const cap = budget(id, study);
   const opening = study ? new Map() : undefined;
   if (!Number.isSafeInteger(cap)) throw Error("unknown_case");
@@ -265,6 +270,20 @@ export async function pair({ id, study, session, signal, guard, route, base, arc
     }),
   };
   try {
+    if (study === "context") {
+      return await contextTrial({
+        db,
+        id,
+        source,
+        base,
+        session: scoped,
+        row,
+        guard,
+        signal,
+        progress,
+        save: saveJson,
+      });
+    }
     if (study === "player") {
       return await trial({
         db,

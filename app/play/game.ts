@@ -1,5 +1,5 @@
 import { productions } from "../content/fogport/productions.ts";
-import { type Answer, prepare, production, type Turn } from "../ai/scene.ts";
+import { type Answer, type ContextMode, prepare, production, type Turn } from "../ai/scene.ts";
 import { type Measured, type Session } from "../ai/experiment.ts";
 import { infer, limits, modelInfo } from "../ai/models.ts";
 import { candidates } from "../domain/review.ts";
@@ -192,8 +192,9 @@ export async function partner(
   session: Session | undefined,
   signal: AbortSignal,
   guard: () => void = () => {},
+  context: ContextMode = "full",
 ) {
-  const t = prepare(run), mode = run.play.participation?.mode;
+  const t = prepare(run, context), mode = run.play.participation?.mode;
   if (!mode || t.driver === "human") throw Error("wrong_actor");
   const step = command(run);
   if (mode === "practice") return { run: db.step(step, rehearsal(run, t)) };

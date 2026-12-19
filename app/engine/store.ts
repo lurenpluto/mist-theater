@@ -71,13 +71,14 @@ export class Archive {
     const insert = this.db.prepare(
       "INSERT INTO log(show,seq,request,revision,entry) VALUES(?,?,?,?,?)",
     );
+    let revision = step?.expectedRevision ?? 0;
     for (const row of run.log.slice(from)) {
       const e = row.event;
       insert.run(
         run.game.id,
         e.sequence,
         e.kind === "action" ? e.requestId : null,
-        e.kind === "action" ? step!.expectedRevision : null,
+        e.kind === "action" ? revision++ : null,
         JSON.stringify(row),
       );
     }
@@ -94,15 +95,52 @@ export class Archive {
         save.run(hash, bytes);
         play.assets[id] = { id, version: 1, digest: hash };
       }
-      const run = start(play);
-      this.db.prepare("INSERT INTO shows VALUES(?,?,?,?)").run(
-        run.game.id,
-        JSON.stringify(run.game),
-        JSON.stringify(play),
-        run.log[0].event.at,
-      );
-      this.append(run, 0);
-      return run;
+      return this.insert(start(play));
+    });
+  }
+
+  private insert(run: Run) {
+    this.db.prepare("INSERT INTO shows VALUES(?,?,?,?)").run(
+      run.game.id,
+      JSON.stringify(run.game),
+      JSON.stringify(run.play),
+      run.game.parent ? new Date().toISOString() : run.log[0].event.at,
+    );
+    this.append(run, 0);
+    return run;
+  }
+
+  fork(source: Archive, gameId: string, revision: number, owner: string) {
+    const run = source.load(gameId);
+    if (!owner || run.play.participation?.owner !== owner) throw Error("no_access");
+    if (!Number.isSafeInteger(revision) || revision < 0 || revision >= run.game.revision) {
+      throw Error("invalid_checkpoint");
+    }
+    const next = run.log.filter((r) => r.event.kind === "action")[revision].event;
+    run.log = run.log.slice(0, next.sequence - 1);
+    const last = run.log.at(-1)!;
+    const id = crypto.randomUUID();
+    run.game = {
+      ...run.game,
+      id,
+      phase: last.frame.phase,
+      revision,
+      parent: { gameId, throughEvent: last.event.eventId },
+    };
+    for (const { event } of run.log) event.gameId = id;
+    return this.write(() => {
+      if (source !== this) {
+        for (const asset of Object.values(run.play.assets)) {
+          if (this.db.prepare("SELECT 1 FROM assets WHERE digest=?").get(asset.digest)) continue;
+          const bytes = source.db.prepare("SELECT webp FROM assets WHERE digest=?").get(asset.digest)
+            ?.webp;
+          if (!(bytes instanceof Uint8Array) || digest(bytes) !== asset.digest) {
+            throw Error("missing_asset");
+          }
+          this.db.prepare("INSERT INTO assets VALUES(?,?)").run(asset.digest, bytes);
+        }
+      }
+      return this.insert(run);
     });
   }
 
