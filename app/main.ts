@@ -17,9 +17,18 @@ export function publicHandler(html: string) {
 
 if (import.meta.main) {
   const port = Deno.env.get("BUCKYOS_SERVICE_PORT");
-  const catalogue = publicHandler(await programme());
+  const service = port && Deno.env.get("BUCKYOS_APP_ID")
+    ? await (await import("./ai/service.ts")).installed()
+    : undefined;
+  const catalogue = publicHandler(await programme(undefined, !!service));
   if (port) {
-    Deno.serve({ port: Number(port), hostname: "0.0.0.0" }, catalogue);
+    Deno.serve(
+      { port: Number(port), hostname: "0.0.0.0" },
+      (request) =>
+        service && new URL(request.url).pathname.split("/")[1] === "ai"
+          ? service(request)
+          : catalogue(request),
+    );
   } else {
     const { Archive } = await import("./engine/store.ts");
     const { studio } = await import("./studio.ts");

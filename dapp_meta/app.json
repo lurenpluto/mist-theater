@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "did": "did:bns:mist-theater.lurenpluto",
+  "name": "mist-theater",
+  "version": "0.2.0",
+  "owner": "did:bns:lurenpluto",
+  "author": "did:bns:lurenpluto",
+  "show_name": "迷雾剧场",
+  "categories": [
+    "dapp"
+  ],
+  "permissions": [],
+  "selector_type": "single",
+  "window": {
+    "mobile_header": "standard"
+  },
+  "presentation": {
+    "title": {
+      "zh-CN": "迷雾剧场",
+      "en": "Mist Theater"
+    },
+    "summary": {
+      "zh-CN": "在雾港剧院跟看四席推理，翻阅不同视角的漫画，对照 AICC 与 xLLM 的演出。",
+      "en": "Watch four actors solve a mystery and replay each perspective as a comic."
+    },
+    "description": {},
+    "icons": {},
+    "links": {},
+    "license": ""
+  },
+  "service_config_tips": {
+    "service_endpoints": {
+      "www": {
+        "protocol": "http",
+        "inner_port": 3000,
+        "required": true,
+        "expose": {
+          "route": {
+            "type": "web"
+          },
+          "scope": "",
+          "allow_guest": false
+        }
+      }
+    }
+  }
+}

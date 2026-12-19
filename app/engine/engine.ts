@@ -1,13 +1,10 @@
-import { createHash } from "node:crypto";
+import { type Answer, authorize } from "../ai/scene.ts";
+import { digest } from "./hash.ts";
 import { checkBook, reviewBallot } from "../domain/review.ts";
 import type { Audience, ContentRef, GameEvent, Proposal } from "../domain/session.ts";
 import { compose } from "./frames.ts";
 import { type Play, type Run, schedule } from "./play.ts";
 import { facts, nextProposal } from "./state.ts";
-
-export function digest(data: string | Uint8Array) {
-  return createHash("sha256").update(data).digest("hex");
-}
 
 function ref(item: { id: string; version: number }): ContentRef {
   return { id: item.id, version: item.version, digest: digest(JSON.stringify(item)) };
@@ -36,7 +33,15 @@ export function start(play: Play): Run {
   const { troupe, story, script } = play;
   checkBook(troupe, story);
   const seats = Object.fromEntries(
-    troupe.cast.map((c) => [c.id, { kind: "script" as const, scriptId: script.id + "/" + c.id }]),
+    troupe.cast.map((c) => {
+      const driver = play.drivers?.[c.id];
+      return [
+        c.id,
+        driver
+          ? { kind: driver, strategy: script.id }
+          : { kind: "script" as const, scriptId: script.id + "/" + c.id },
+      ];
+    }),
   );
   const run: Run = {
     play,
@@ -84,10 +89,16 @@ function finish(run: Run) {
   record(run, { kind: "phase", phase: "closed" });
 }
 
-export function perform(run: Run, expectedRevision: number, requestId: string): Proposal {
+export function perform(
+  run: Run,
+  expectedRevision: number,
+  requestId: string,
+  answer?: Answer,
+): Proposal {
   if (expectedRevision !== run.game.revision) throw Error("排演版本已过期");
   if (!requestId.trim()) throw Error("缺少请求号");
-  const proposal = nextProposal(run, requestId);
+  if (Boolean(run.play.drivers) !== Boolean(answer)) throw Error("控制方式不符");
+  const proposal = answer ? authorize(run, requestId, answer) : nextProposal(run, requestId);
   record(
     run,
     { kind: "action", actor: proposal.seat, requestId, action: proposal.action },

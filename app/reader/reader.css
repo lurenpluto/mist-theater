@@ -505,6 +505,50 @@ dialog form {
 .strip a {
   padding: 5px 10px;
 }
+.costs {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 5px 12px;
+  font-size: 15px;
+}
+.costs dd {
+  text-align: right;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.costs dt {
+  color: var(--faint);
+}
+.compare {
+  width: 100%;
+  background: #0d252588;
+  border-collapse: collapse;
+  margin-bottom: 18px;
+  font-size: clamp(13px,1.7vw,16px);
+}
+.compare th,
+.compare td {
+  border-bottom: 1px solid #c4ae7b55;
+  padding: 8px 6px;
+  text-align: left;
+}
+.compare th {
+  color: var(--gold);
+  white-space: nowrap;
+}
+.compare a {
+  text-decoration: underline;
+  text-decoration-color: #baaa7b;
+  text-underline-offset: 4px;
+}
+.compare a:hover {
+  color: var(--gold);
+}
+.compare small {
+  display: block;
+  color: var(--faint);
+}
 .shelf a.ticket:hover {
   border-color: var(--gold);
   background: #21463f;

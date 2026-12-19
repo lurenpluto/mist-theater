@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { phases } from "../engine/frames.ts";
 import { replay, type Run, type View } from "../engine/play.ts";
 import type { Archive } from "../engine/store.ts";
 import { escape } from "../programme.ts";
 
-const css = Deno.readTextFileSync(new URL("./reader.css", import.meta.url));
-const player = Deno.readTextFileSync(new URL("./reader.js", import.meta.url));
+const css = readFileSync(new URL("./reader.css", import.meta.url), "utf8");
+const player = readFileSync(new URL("./reader.js", import.meta.url), "utf8");
 export function page(title: string, label: string, content: string, script = "") {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
  <meta name="viewport" content="width=device-width,initial-scale=1">

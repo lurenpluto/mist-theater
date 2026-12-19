@@ -22,12 +22,18 @@ function library(db: Archive) {
   <small>${escape(new Date(item.startedAt).toLocaleString("zh-CN"))}　·　${item.id.slice(0, 8)}</small>
   <h2>${escape(item.title)}</h2>
   <p>${escape(item.script)}　 /　 ${item.revision} 次行动　 /　 ${phases[item.phase]}</p>
-  ${item.phase === "closed" ? "重读漫画" : "接着演"}　→</a>`
+  ${
+      item.phase === "closed"
+        ? "重读漫画"
+        : productions.some((p) => p.script.name === item.script)
+        ? "接着演"
+        : "查看进度"
+    }　→</a>`
   ).join("");
   return page(
     "排演室",
     "本机制作",
-    `<div class="ribbon"><h1>排演室</h1><span class="view">0.1</span></div>
+    `<div class="ribbon"><h1>排演室</h1><span class="view">0.2</span></div>
  <p>每次行动自动存档。可随时离开，稍后从下方的场次恢复。切换视角仅影响阅读。</p>
  <div class="tools"><a href="/programme">查看人物与案情</a></div>
  <h2 class="subheading">新开一场</h2><div class="shelf">${choices}</div>
@@ -58,7 +64,7 @@ function toolbar(run: Run, seat: string) {
   return `<div class="toolbar"><a href="/studio">‹ 所有场次</a>　
  <span>${escape(run.play.script.name)} · 已存 ${game.revision} 步</span>
  <select id="switch" aria-label="选择阅读视角">${opts}</select></div>
- ${game.phase === "closed" ? "" : scripts}`;
+ ${game.phase === "closed" || run.play.drivers ? "" : scripts}`;
 }
 
 function navigate(id: string, view: string, anchor = "") {

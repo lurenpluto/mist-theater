@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { Buffer } from "node:buffer";
 import { DatabaseSync } from "node:sqlite";
 import type { Game, Replay } from "../domain/session.ts";
-import { digest, perform, start } from "./engine.ts";
+import { perform, start } from "./engine.ts";
+import { digest } from "./hash.ts";
+import type { Answer } from "../ai/scene.ts";
 import type { Play, Production, RecordEntry, Run } from "./play.ts";
 
 export interface Step {
@@ -24,12 +28,15 @@ export interface Listing {
 
 export class Archive {
   private db: DatabaseSync;
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, { readOnly = false } = {}) {
+    this.db = new DatabaseSync(path, { readOnly });
     try {
       this.db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;");
       const version = this.db.prepare("PRAGMA user_version").get()!.user_version;
-      if (version === 0 && !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'").get()) {
+      if (
+        !readOnly && version === 0 &&
+        !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'").get()
+      ) {
         this.db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE shows(id TEXT PRIMARY KEY, game TEXT NOT NULL, play TEXT NOT NULL, startedAt TEXT NOT NULL);
@@ -82,7 +89,7 @@ export class Archive {
       const save = this.db.prepare("INSERT OR IGNORE INTO assets(digest,webp) VALUES(?,?)");
       for (const id of new Set(["cast", ...Object.values(play.pictures)])) {
         if (!/^[a-z0-9-]+$/.test(id)) throw Error("非法美术资源编号");
-        const bytes = Deno.readFileSync(new URL("../art/" + id + ".webp", import.meta.url));
+        const bytes = readFileSync(new URL("../art/" + id + ".webp", import.meta.url));
         const hash = digest(bytes);
         save.run(hash, bytes);
         play.assets[id] = { id, version: 1, digest: hash };
@@ -125,7 +132,7 @@ export class Archive {
     return { game, play, log };
   }
 
-  step(input: Step): Run {
+  step(input: Step, answer?: Answer): Run {
     return this.write(() => {
       const { gameId, expectedRevision, requestId } = input;
       const run = this.load(gameId);
@@ -138,7 +145,7 @@ export class Archive {
         return run;
       }
       const from = run.log.length;
-      perform(run, expectedRevision, requestId);
+      perform(run, expectedRevision, requestId, answer);
       this.append(run, from, input);
       this.db.prepare("UPDATE shows SET game=? WHERE id=?").run(JSON.stringify(run.game), gameId);
       return run;
@@ -153,7 +160,7 @@ export class Archive {
         if (!image || images[image.id]) continue;
         const bytes = get.get(image.digest)?.webp;
         if (!(bytes instanceof Uint8Array) || digest(bytes) !== image.digest) continue;
-        images[image.id] = "data:image/webp;base64," + bytes.toBase64();
+        images[image.id] = "data:image/webp;base64," + Buffer.from(bytes).toString("base64");
       }
     }
     return images;

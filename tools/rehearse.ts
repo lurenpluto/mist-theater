@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { productions } from "../app/content/fogport/productions.ts";
 import { Archive, command } from "../app/engine/store.ts";
 import { advance } from "../app/engine/rehearse.ts";
@@ -7,12 +8,12 @@ import { escape } from "../app/programme.ts";
 import { phases } from "../app/engine/frames.ts";
 
 const root = ".local/replays";
-function exportRun(db: Archive, run: Run) {
+export function exportRun(db: Archive, run: Run, directory = root) {
   const { game, play } = run;
-  const dir = root + "/" + game.id;
-  Deno.mkdirSync(dir, { recursive: true });
+  const dir = directory + "/" + game.id;
+  mkdirSync(dir, { recursive: true });
   const links = views(run).map(({ id, label }) => {
-    Deno.writeTextFileSync(dir + "/" + id + ".html", comic(db, run, id));
+    writeFileSync(dir + "/" + id + ".html", comic(db, run, id));
     return `<a href="${id}.html">${label}</a>`;
   }).join("");
   const ticket = `<div class="ticket"><small>${
@@ -20,7 +21,7 @@ function exportRun(db: Archive, run: Run) {
   }　·　${game.revision} 次行动</small><h2>${escape(play.story.opening.title)}</h2>
   <p>${escape(play.script.name)}　 /　 ${game.id.slice(0, 8)}</p>
   <div class="strip">${links}</div></div>`;
-  Deno.writeTextFileSync(dir + "/index.html", page("本场视角", "本地存档", ticket));
+  writeFileSync(dir + "/index.html", page("本场视角", "本地存档", ticket));
   const tally = run.log.find((r) => r.event.kind === "tally");
   console.log(
     game.id,
@@ -66,10 +67,12 @@ function perform(db: Archive, args: string[]) {
   console.log(root + "/" + run.game.id + "/index.html");
 }
 
-Deno.mkdirSync(root, { recursive: true });
-const db = new Archive(".local/theater.sqlite");
-try {
-  perform(db, Deno.args);
-} finally {
-  db.close();
+if (import.meta.main) {
+  Deno.mkdirSync(root, { recursive: true });
+  const db = new Archive(".local/theater.sqlite");
+  try {
+    perform(db, Deno.args);
+  } finally {
+    db.close();
+  }
 }

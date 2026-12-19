@@ -201,5 +201,10 @@
     }
     start = null;
   });
-  render(location.hash === "#latest" ? count - 1 : (parseInt(location.hash.slice(1), 10) || 1) - 1);
+  function followAnchor() {
+    const anchor = location.hash.slice(1);
+    move(anchor === "latest" ? count - 1 : position.get(anchor) ?? (parseInt(anchor, 10) || 1) - 1);
+  }
+  addEventListener("hashchange", followAnchor);
+  followAnchor();
 })();

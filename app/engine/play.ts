@@ -40,6 +40,7 @@ export interface Script {
 }
 
 export interface Production {
+  drivers?: Record<string, "aicc" | "xllm">;
   troupe: Troupe;
   story: Mystery;
   script: Script;

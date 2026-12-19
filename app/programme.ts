@@ -91,7 +91,7 @@ export async function auditionSheet() {
   );
 }
 
-export async function programme(notes?: ReadonlyMap<string, string>) {
+export async function programme(notes?: ReadonlyMap<string, string>, service = false) {
   const [css, bytes] = await Promise.all([
     Deno.readTextFile(stylesheet),
     Deno.readFile(new URL(troupe.portraitSheet.path, import.meta.url)),
@@ -126,7 +126,10 @@ export async function programme(notes?: ReadonlyMap<string, string>) {
     { title: "试词台", content: audition() },
   ]);
   const art = `:root{--cast:url("data:image/webp;base64,${bytes.toBase64()}")}`;
-  return page(art + css, content, notes ? "本地制作手册 · 含谜底" : "剧场节目册");
+  const link = service
+    ? '<p><a style="color:inherit" rel="noopener" target="_blank" href="/ai">进入 AI 排演室　↗</a></p>'
+    : "";
+  return page(art + css, link + content, notes ? "本地制作手册 · 含谜底" : "剧场节目册");
 }
 
 function page(css: string, content: string, edition: string) {
@@ -140,6 +143,6 @@ function page(css: string, content: string, edition: string) {
     <h1>迷雾剧场</h1></div>
     <div class="edition">第一季　雾港剧院<span>${edition}</span></div></header>
     ${content}
-    <footer><span>雾港剧院</span><i></i>◆<i></i><span>离线排演　0.1</span></footer>
+    <footer><span>雾港剧院</span><i></i>◆<i></i><span>剧场排演　0.2</span></footer>
   </main></body></html>`;
 }
