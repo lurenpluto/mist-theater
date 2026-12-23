@@ -1,3 +1,5 @@
+import type { Cast, Level } from "../ai/actors.ts";
+import type { Call } from "../ai/models.ts";
 import type { CharacterId, EvidenceId, Mystery, Troupe } from "../domain/content.ts";
 import type {
   ContentRef,
@@ -40,6 +42,7 @@ export interface Script {
 }
 
 export interface Production {
+  actors?: Cast;
   participation?: { seat: string | null; owner: string; mode: "practice" | "model" };
   drivers?: Record<string, "aicc" | "xllm">;
   troupe: Troupe;
@@ -53,6 +56,13 @@ export interface Play extends Production {
 }
 
 export interface RecordEntry {
+  actor?: {
+    level: Level;
+    note?: string;
+    checks: number;
+    planned: { model?: string; providerTag?: string };
+    calls: Call[];
+  };
   event: GameEvent;
   frame: PresentationCue;
 }

@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { DatabaseSync } from "node:sqlite";
 import type { Game, Replay } from "../domain/session.ts";
 import { perform, start } from "./engine.ts";
+import { configure } from "../ai/actors.ts";
 import { digest } from "./hash.ts";
 import type { Answer } from "../ai/scene.ts";
 import type { Play, Production, RecordEntry, Run } from "./play.ts";
@@ -110,7 +111,7 @@ export class Archive {
     return run;
   }
 
-  fork(source: Archive, gameId: string, revision: number, owner: string) {
+  fork(source: Archive, gameId: string, revision: number, owner: string, actors?: unknown) {
     const run = source.load(gameId);
     if (!owner || run.play.participation?.owner !== owner) throw Error("no_access");
     if (!Number.isSafeInteger(revision) || revision < 0 || revision >= run.game.revision) {
@@ -128,6 +129,8 @@ export class Archive {
       parent: { gameId, throughEvent: last.event.eventId },
     };
     for (const { event } of run.log) event.gameId = id;
+    if (actors !== undefined) configure(run.play, actors);
+    else if (run.play.actors) run.play.actors.spent = 0;
     return this.write(() => {
       if (source !== this) {
         for (const asset of Object.values(run.play.assets)) {
@@ -167,10 +170,33 @@ export class Archive {
       ) ||
       log.at(-1)!.frame.phase !== game.phase
     ) throw Error("存档记录不完整");
+    if (play.actors !== undefined) {
+      const { version, spent, ...options } = play.actors;
+      if (version !== 1 || !Number.isSafeInteger(spent) || spent < 0 || spent > options.budget) {
+        throw Error("invalid_actors");
+      }
+      configure(play, options);
+      play.actors.spent = spent;
+    }
     return { game, play, log };
   }
 
-  step(input: Step, answer?: Answer): Run {
+  reserve(step: Step, spent: number) {
+    const result = this.db.prepare(`UPDATE shows
+      SET play=json_set(play, '$.actors.spent', ? + 1)
+      WHERE id=? AND json_extract(game,'$.revision')=?
+        AND json_extract(play,'$.actors.spent')=?
+        AND json_extract(play,'$.actors.budget')>?`).run(
+      spent,
+      step.gameId,
+      step.expectedRevision,
+      spent,
+      spent,
+    );
+    if (result.changes !== 1) throw Error("budget_or_stale");
+  }
+
+  step(input: Step, answer?: Answer, actor?: RecordEntry["actor"]): Run {
     return this.write(() => {
       const { gameId, expectedRevision, requestId } = input;
       const run = this.load(gameId);
@@ -184,6 +210,7 @@ export class Archive {
       }
       const from = run.log.length;
       perform(run, expectedRevision, requestId, answer);
+      if (actor) run.log[from].actor = actor;
       this.append(run, from, input);
       this.db.prepare("UPDATE shows SET game=? WHERE id=?").run(JSON.stringify(run.game), gameId);
       return run;

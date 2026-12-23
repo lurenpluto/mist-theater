@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
+import { levelBudget, levelTrial, plans } from "./level-trial.mjs";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { analyze } from "../../buckyos-app-cookbook/tools/ai-usage/index.mjs";
@@ -18,7 +20,9 @@ import { exportRun } from "./rehearse.ts";
 
 export const cases = Object.freeze({ "last-vote": 17, "empty-stage": 16 });
 export const budget = (id, study) =>
-  study === "lookup"
+  study === "levels"
+    ? levelBudget(id)
+    : study === "lookup"
     ? lookupBudget[id]
     : study === "context"
     ? contextBudget[id]
@@ -241,12 +245,16 @@ export async function pair(
   const db = new Archive(study === "lookup" ? ":memory:" : archive);
   let data;
   const row = { caseId: id, study, cap, requests: 0, verified: [], passed: false };
-  let rowModel;
+  let rowModel, preference;
   const scoped = {
     host: session.host,
-    async route() {
+    async route(option) {
       guard();
-      const selected = await route();
+      if (study === "levels") {
+        if (!plans.some((p) => isDeepStrictEqual(option, p.route))) throw Error("scope_violation");
+        preference = structuredClone(option);
+      }
+      const selected = await route(option);
       guard();
       rowModel = selected.exact;
       return selected;
@@ -254,13 +262,25 @@ export async function pair(
     chat(query, stop) {
       guard();
       stop.throwIfAborted();
+      const {
+        messages: _messages,
+        tools,
+        response_format: _format,
+        execution_mode,
+        idempotency_key,
+        max_output_tokens,
+        ...selection
+      } = query;
       if (
-        keys.size >= cap || keys.has(query.idempotency_key) ||
-        query.max_output_tokens !== limits.output ||
-        query.web_search !== false || query.execution_mode !== "immediate" ||
-        query.exact_model !== rowModel
+        keys.size >= cap || keys.has(idempotency_key) ||
+        max_output_tokens !== limits.output ||
+        execution_mode !== "immediate" ||
+        (study === "levels"
+          ? !preference || !isDeepStrictEqual(selection, preference) ||
+            (tools?.length && !preference.requirements.tool_call)
+          : query.web_search !== false || query.exact_model !== rowModel)
       ) throw Error("scope_violation");
-      keys.add(query.idempotency_key);
+      keys.add(idempotency_key);
       row.requests = keys.size;
       progress(row);
       return session.chat(query, stop);
@@ -272,6 +292,19 @@ export async function pair(
     }),
   };
   try {
+    if (study === "levels") {
+      return await levelTrial({
+        db,
+        id,
+        base,
+        session: scoped,
+        row,
+        guard,
+        signal,
+        progress,
+        save: saveJson,
+      });
+    }
     if (isContextStudy(study)) {
       return await contextTrial({
         db,

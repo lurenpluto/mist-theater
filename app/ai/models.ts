@@ -1,3 +1,4 @@
+import type { Preference } from "./actors.ts";
 import { digest } from "../engine/hash.ts";
 import { guide, schema, type Turn } from "./scene.ts";
 
@@ -9,7 +10,12 @@ export interface Money {
 export interface Reply {
   status: string;
   task_id?: string;
-  route_trace?: { final_model?: string };
+  route_trace?: {
+    final_model?: string;
+    usecase_layer?: string;
+    route_group_ignored?: boolean;
+    fallback?: { kind?: string };
+  };
   message?: {
     role: string;
     content: {
@@ -32,14 +38,18 @@ export interface Reply {
 }
 export type Query = { messages: unknown[]; tools?: unknown[] };
 export type Chat = (
-  input: Query & {
-    exact_model: string;
-    idempotency_key: string;
-    max_output_tokens: number;
-    response_format: unknown;
-    execution_mode: "immediate";
-    web_search: false;
-  },
+  input:
+    & Query
+    & {
+      idempotency_key: string;
+      max_output_tokens: number;
+      response_format: unknown;
+      execution_mode: "immediate";
+    }
+    & (
+      | { exact_model: string; web_search: false; logical_model?: never }
+      | (Preference & { exact_model?: never; web_search?: never })
+    ),
   signal: AbortSignal,
 ) => Promise<Reply>;
 
@@ -56,10 +66,13 @@ export type Trace = {
   rejectedTools: number;
   toolResultHash?: string;
   toolQuery?: string;
+  queries?: string[];
 };
 export interface Call {
   model?: string;
   providerTag?: string;
+  layer?: string;
+  fallback?: string;
   callMs?: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -153,7 +166,7 @@ export function evidenceReader(turn: Turn, trace: Trace, signal: AbortSignal) {
       if (
         !args || typeof args !== "object" || Array.isArray(args) ||
         Object.keys(args).length !== (turn.targeted ? 1 : 0) ||
-        trace.tools || trace.rejectedTools
+        trace.tools >= (turn.checks ?? 1) || trace.rejectedTools
       ) {
         trace.rejectedTools++;
         throw Error("invalid_tool");
@@ -162,20 +175,24 @@ export function evidenceReader(turn: Turn, trace: Trace, signal: AbortSignal) {
       try {
         const query = turn.targeted && Object.hasOwn(args, "query") ? args.query : undefined;
         output = evidencePayload(turn, typeof query === "string" ? query : undefined);
-        if (typeof query === "string") trace.toolQuery = query;
+        if (typeof query === "string") {
+          if (trace.queries?.includes(query)) throw Error("invalid_tool");
+          (trace.queries ??= []).push(query);
+          trace.toolQuery = query;
+        }
       } catch (error) {
         trace.rejectedTools++;
         throw error;
       }
       trace.tools++;
-      trace.toolResultHash = digest(output);
+      trace.toolResultHash = digest((trace.toolResultHash ?? "") + output);
       return output;
     },
   };
 }
 export async function infer(
   turn: Turn,
-  model: string,
+  model: string | Preference,
   key: string,
   chat: Chat,
   host: Host,
@@ -184,6 +201,7 @@ export async function infer(
   reserve: () => Promise<void>,
 ) {
   if (turn.driver === "human") throw Error("human_turn");
+  const checks = turn.driver === "xllm" ? turn.checks ?? 1 : 0;
   const response_format = {
     type: "json_schema",
     json_schema: { name: "theater_move", strict: true, schema: schema(turn) },
@@ -191,7 +209,7 @@ export async function infer(
   const invoke: Invoke = async (q) => {
     signal.throwIfAborted();
     const i = trace.calls.length;
-    if (i > 0 && (turn.driver !== "xllm" || i > 1 || trace.tools !== 1 || trace.rejectedTools)) {
+    if (i > checks || trace.tools !== i || trace.rejectedTools) {
       throw Error("loop_limit");
     }
     if (JSON.stringify(q.messages).length > 18000) throw Error("context_limit");
@@ -209,12 +227,11 @@ export async function infer(
     try {
       const reply = await chat({
         messages: q.messages,
-        ...(i === 0 && q.tools?.length ? { tools: q.tools } : {}),
-        exact_model: model,
+        ...(i < checks && q.tools?.length ? { tools: q.tools } : {}),
+        ...(typeof model === "string" ? { exact_model: model, web_search: false as const } : model),
         execution_mode: "immediate",
         max_output_tokens: limits.output,
         idempotency_key,
-        web_search: false,
         response_format,
       }, signal);
       const u = reply.usage;
@@ -229,16 +246,22 @@ export async function infer(
       if (reply.task_id) call.taskId = digest(reply.task_id).slice(0, 16);
       const actual = reply.route_trace?.final_model;
       Object.assign(call, modelInfo(actual));
+      const layer = reply.route_trace?.usecase_layer;
+      if (
+        layer && ["default", "zone", "user_group", "user", "app_group", "route_group"].includes(layer)
+      ) call.layer = layer;
+      const fallback = reply.route_trace?.fallback?.kind;
+      if (fallback === "coverage" || fallback === "unavailable") call.fallback = fallback;
       if (signal.aborted) {
         call.late = true;
         throw Error("late_result");
       }
       if (reply.status !== "succeeded") throw Error(reason(reply.error));
-      if (actual && actual !== model) throw Error("model_changed");
+      if (typeof model === "string" && actual && actual !== model) throw Error("model_changed");
       const uses = reply.message?.content.filter((c) => c.type === "tool_use") ?? [];
       if (
         uses.length &&
-        (turn.driver !== "xllm" || i !== 0 || uses.length !== 1 || uses[0].name !== "read_evidence")
+        (i >= checks || uses.length !== 1 || uses[0].name !== "read_evidence")
       ) {
         trace.rejectedTools++;
         throw Error("invalid_tool");
@@ -254,8 +277,15 @@ export async function infer(
     }
   };
   let raw: string | undefined;
-  if (turn.driver === "xllm") raw = await host(turn, model, invoke, trace, signal);
-  else {
+  if (turn.driver === "xllm") {
+    raw = await host(
+      turn,
+      typeof model === "string" ? model : model.logical_model,
+      invoke,
+      trace,
+      signal,
+    );
+  } else {
     const reply = await invoke({
       messages: [{ role: "user", content: [{ type: "text", text: guide + "\n" + turn.prompt }] }],
     });

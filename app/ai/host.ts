@@ -33,7 +33,7 @@ export function hosted(sdk: HostedRuntime): Host {
         provider: { type: "buckyos" },
         model,
         loop_model: "function_call",
-        max_tool_iterations: 1,
+        max_tool_iterations: turn.checks ?? 1,
         max_tokens: 512,
         json: true,
         json_schema: schema(turn),
@@ -45,7 +45,9 @@ export function hosted(sdk: HostedRuntime): Host {
       },
       scene,
       guide +
-        (turn.lookup
+        (turn.checks === 2
+          ? " 资料足够时直接作答。若需查证，最多两次调用 read_evidence，每次只选一项，不能重复查询。"
+          : turn.lookup
           ? " 需要核对历史证词、证物流转、约定或推算时间时，可调用 read_evidence 一次。已有足够信息可直接作答。"
           : turn.optionalCheck
           ? " 你可自行决定是否调用 read_evidence，最多一次。已有信息足够时直接作答，需要核对原件或本席见过的流转记录时再查证。"

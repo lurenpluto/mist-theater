@@ -1,3 +1,4 @@
+import { actorPlan, configure } from "../ai/actors.ts";
 import { productions } from "../content/fogport/productions.ts";
 import { type Answer, type ContextMode, prepare, production, type Turn } from "../ai/scene.ts";
 import { type Measured, type Session } from "../ai/experiment.ts";
@@ -14,6 +15,7 @@ export function castGame(
   mode: "model" | "practice",
   owner: string,
   first = seat,
+  settings: unknown = mode === "model" ? {} : undefined,
 ): Production {
   const base = productions.find((p) => p.story.id === caseId);
   if (!base) throw Error("unknown_case");
@@ -25,6 +27,7 @@ export function castGame(
   const lead = seat === "xiaoman" ? "gu" : "xiaoman";
   prod.drivers = Object.fromEntries(ids.map((id) => [id, id === lead ? "xllm" : "aicc"]));
   prod.participation = { seat, mode, owner };
+  if (settings !== undefined && settings !== null) configure(prod, settings);
   const order = prod.script.investigation.toSorted((a, b) =>
     Number(b.seat === first) - Number(a.seat === first)
   );
@@ -53,11 +56,32 @@ export function perspective(run: Run, owner: string) {
   const role = seat ? story.roles[seat] : null;
   const board = desk(run, seat);
   const frames = run.log.filter(({ event }) => visible(event, view)).map(({ frame }) => frame);
+  const actors = play.actors;
+  const usage = actors && game.phase === "closed"
+    ? play.troupe.cast.filter((c) => c.id !== seat).map((c) => {
+      const entries = run.log.flatMap(({ actor, event }) =>
+        actor && event.kind === "action" && event.actor === c.id ? [actor] : []
+      );
+      const calls = entries.flatMap((a) => a.calls);
+      const tokens = calls.length && calls.every((call) => call.totalTokens !== undefined)
+        ? calls.reduce((sum, call) => sum + call.totalTokens!, 0)
+        : null;
+      return {
+        seat: c.id,
+        calls: calls.length,
+        tokens,
+        checks: entries.reduce((sum, a) => sum + a.checks, 0),
+      };
+    })
+    : undefined;
   const round = game.phase === "investigation" ? Math.floor((game.revision - 4) / 4) + 1 : null;
   return {
     id: game.id,
     seat,
     mode: player.mode,
+    ...(actors
+      ? { actors, usage, activeLevel: act && act !== seat ? actorPlan(run)?.level : undefined }
+      : {}),
     revision: game.revision,
     total: plan.length,
     phase: game.phase,
@@ -194,13 +218,17 @@ export async function partner(
   guard: () => void = () => {},
   context: ContextMode = "full",
 ) {
-  const t = prepare(run, context), mode = run.play.participation?.mode;
+  const plan = actorPlan(run);
+  const t = prepare(run, context, plan), mode = run.play.participation?.mode;
   if (!mode || t.driver === "human") throw Error("wrong_actor");
   const step = command(run);
   if (mode === "practice") return { run: db.step(step, rehearsal(run, t)) };
   if (!session) throw Error("session_required");
-  const route = await session.route();
-  if (!modelInfo(route.exact).providerTag) throw Error("no_exact_model");
+  signal.throwIfAborted();
+  const cast = run.play.actors;
+  if (cast && cast.spent >= cast.budget) throw Error("budget_exhausted");
+  const route = await session.route(plan?.route);
+  if (!route.exact || (!plan && !modelInfo(route.exact).providerTag)) throw Error("no_exact_model");
   const trace: Measured = {
     id: step.requestId,
     gameId: run.game.id,
@@ -209,6 +237,7 @@ export async function partner(
     seat: t.seat,
     phase: run.game.phase,
     driver: t.driver,
+    ...(plan ? { level: plan.level, planned: modelInfo(route.exact) } : {}),
     source: "pending",
     decisionMs: 0,
     inputHash: t.hash,
@@ -220,7 +249,7 @@ export async function partner(
   const began = performance.now();
   const result = await infer(
     t,
-    route.exact,
+    plan?.route ?? route.exact,
     step.requestId,
     session.chat,
     session.host,
@@ -228,12 +257,29 @@ export async function partner(
     stop,
     () => {
       guard();
+      if (cast) db.reserve(step, cast.spent + trace.calls.length - 1);
       return Promise.resolve();
     },
   );
   stop.throwIfAborted();
   guard();
-  const next = db.step(step, result);
+  let note: string | undefined;
+  if (t.notes) {
+    if (!result || !t.notes.includes(result.note)) throw Error("invalid_note");
+    if (result.note !== "无") note = result.note;
+    delete result.note;
+  }
+  const next = db.step(
+    step,
+    result,
+    plan && {
+      level: plan.level,
+      checks: trace.tools,
+      planned: modelInfo(route.exact),
+      calls: trace.calls,
+      note,
+    },
+  );
   const accepted = next.log[run.log.length].event;
   if (accepted.kind !== "action" || accepted.requestId !== step.requestId) throw Error("wrong_action");
   trace.source = "model";

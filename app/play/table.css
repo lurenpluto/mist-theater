@@ -149,6 +149,80 @@
   border-color: var(--gold);
   box-shadow: inset 0 0 0 2px var(--gold);
 }
+.mt-actors {
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-block: 1px solid var(--metal);
+  background: #0d282769;
+}
+.mt-level,
+.mt-switch {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mt-grades {
+  display: flex;
+  gap: 4px;
+}
+.mt-level strong {
+  color: var(--gold);
+  font: 700 17px var(--serif);
+  letter-spacing: .08em;
+}
+.mt-level #adjust {
+  margin-left: auto;
+}
+.mt-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(130px,1fr));
+  gap: 12px;
+  margin: 14px 0;
+  color: var(--gold);
+}
+#stage .mt-roles select {
+  margin-top: 5px;
+}
+.mt-actors p,
+#routes,
+.mt-switch span,
+#level-msg,
+.mt-limit {
+  font-size: 13px;
+  color: var(--faint);
+}
+.mt-limit {
+  margin: 7px 0 2px;
+  color: var(--gold);
+}
+#actor-status:not(:empty) {
+  margin-bottom: 14px;
+}
+#stage #dynamic {
+  width: auto;
+  accent-color: var(--gold);
+  vertical-align: middle;
+}
+@media (max-width:620px) {
+  .mt-actors {
+    padding: 12px 5px;
+  }
+  .mt-level,
+  .mt-switch {
+    gap: 8px;
+  }
+  #level-msg {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #stage .mt-grades button {
+    padding: 6px 11px;
+  }
+  .mt-roles {
+    grid-template-columns: 1fr 1fr;
+  }
+}
 .mt-entry {
   padding: 16px 0 20px;
   gap: 18px;

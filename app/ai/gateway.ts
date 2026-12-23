@@ -18,6 +18,7 @@ interface Hub {
 interface Client {
   routeResolve(p: unknown): Promise<{ selected_exact_model: string; inventory_revision: string }>;
   chatCompletionsCreate(p: Query): Promise<Reply>;
+  helperLlmChat(p: Query): Promise<Reply>;
   queryUsage(
     p: unknown,
   ): Promise<
@@ -153,13 +154,15 @@ export function gateway(lib: Awaited<ReturnType<typeof loadSdk>>, gatewayHost = 
     };
     const session: Session = {
       host: lib.host,
-      async route() {
+      async route(preference) {
         const start = performance.now();
         const r = await (await client()).routeResolve({
           api_type: "llm",
-          logical_model: "llm.chat",
-          requirements: { tool_call: true, json_schema: true },
-          disable: { web_search: true },
+          ...(preference ?? {
+            logical_model: "llm.chat",
+            requirements: { tool_call: true, json_schema: true },
+            disable: { web_search: true },
+          }),
           estimated_output_tokens: limits.output,
         });
         return {
@@ -173,7 +176,7 @@ export function gateway(lib: Awaited<ReturnType<typeof loadSdk>>, gatewayHost = 
       async chat(q, signal) {
         const api = await client(signal);
         signal.throwIfAborted();
-        return await api.chatCompletionsCreate(q);
+        return q.logical_model ? await api.helperLlmChat(q) : await api.chatCompletionsCreate(q);
       },
       async bill(keys) {
         const result = await (await client()).queryUsage({

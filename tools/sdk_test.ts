@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { preference } from "../app/ai/actors.ts";
 import { gateway, loadSdk } from "../app/ai/gateway.ts";
 import { simulate } from "./simulate.ts";
 import { experiment, metrics } from "../app/ai/experiment.ts";
@@ -120,6 +121,14 @@ Deno.test("真实 SDK 离线封装临时用户与应用服务的登录、精确�
         );
         result = { selected_exact_model: "offline@fixture", inventory_revision: "v1" };
         break;
+      case "helper.llm_chat":
+        assert.equal(params.logical_model, "llm.chat");
+        assert.equal(params.policy.profile, "quality");
+        assert.equal(params.requirements.tool_call, true);
+        assert.equal(params.disable.web_search, true);
+        assert.ok(!("exact_model" in params || "web_search" in params));
+        result = { status: "succeeded", route_trace: { final_model: "changed@fixture" } };
+        break;
       case "chat.completions.create":
         assert.equal(params.exact_model, "offline@fixture");
         calls.add(params.idempotency_key);
@@ -183,6 +192,17 @@ Deno.test("真实 SDK 离线封装临时用户与应用服务的登录、精确�
     identity = "app";
     const app = await api.service("test", instance, "service-stub");
     assert.equal((await app.session.route()).account, "app");
+    const preferred = preference("high", true);
+    await app.session.route(preferred);
+    const reply = await app.session.chat({
+      ...preferred,
+      idempotency_key: "logical",
+      execution_mode: "immediate",
+      max_output_tokens: 512,
+      messages: [{ role: "user", content: [{ type: "text", text: "test" }] }],
+      response_format: { type: "text" },
+    }, new AbortController().signal);
+    assert.equal(reply.route_trace?.final_model, "changed@fixture");
     await app.close();
     assert.equal(methods.filter((x) => x === "logout").length, 3);
     assert.equal(methods.filter((x) => x === "refresh_token").length, 3);

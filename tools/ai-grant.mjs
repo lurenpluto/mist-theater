@@ -7,6 +7,7 @@ import { commands, control, requireValid } from "../../buckyos-app-cookbook/tool
 import { password, zoneCheck } from "../../buckyos-app-cookbook/tools/pikg-delivery/runtime.mjs";
 import { gateway, loadSdk } from "../app/ai/gateway.ts";
 import { limits, modelInfo, reason } from "../app/ai/models.ts";
+import { levelNames, preview } from "./level-trial.mjs";
 import { lookupNames } from "./lookup-report.mjs";
 import { contextNames, isContextStudy, sources } from "./context-trial.mjs";
 import { trialNames } from "./player-trial.mjs";
@@ -21,6 +22,7 @@ const help = `在迷雾剧场根目录运行 node tools/ai-grant.mjs <命令>
   auto    本机隐藏登录一次，直接跑完，默认 1 批
   open    登录并等待控制命令，未指定批数时只读
   选项    --case last-vote|empty-stage|both   --minutes 1..1440   --batches 1..9999
+  --study levels    三档路由预检、全 AI 混合演出、每案三个保存点各试低中高，两案最多 83 次推理
   --study lookup --source ID     同一批 player 存档的 14 个时刻，五种上下文与查证组合，每批最多 140 次推理
   --study context --source ID    使用一批已完成的两案 player 实测。两条分支及 14 组同局面查证对照，每批最多 76 次推理
   --study player    真人席用固定输入，三席模型。首案公开与保密两场，次案时间线一场，两案共限 64 次请求
@@ -53,7 +55,7 @@ export function planFor([command, ...args]) {
     return Number(v);
   };
   const context = isContextStudy(values.study);
-  const choice = values.case ?? (context ? "both" : "last-vote");
+  const choice = values.case ?? (context || values.study === "levels" ? "both" : "last-vote");
   requireValid(
     context
       ? choice === "both" && /^[0-9a-f]{16}$/.test(values.source ?? "")
@@ -62,7 +64,7 @@ export function planFor([command, ...args]) {
   requireValid(choice === "both" || Object.hasOwn(cases, choice));
   const study = values.study;
   requireValid(
-    context || study === undefined || study === "player" ||
+    context || study === undefined || study === "levels" || study === "player" ||
       (study === "xiaoman" && choice === "last-vote"),
   );
   const ids = Object.freeze(choice === "both" ? Object.keys(cases) : [choice]);
@@ -123,9 +125,14 @@ export function offline(lib) {
           routeMs: 0,
         }),
       chat(q) {
-        const selector = q.tools?.[0]?.args_json_schema?.properties?.query?.enum?.[0];
+        const options = q.tools?.[0]?.args_json_schema?.properties?.query?.enum;
+        const used = q.messages.flatMap((m) =>
+          m.content.filter((c) => c.type === "tool_use").map((c) => c.args?.query)
+        );
+        const selector = options?.find((k) => !used.includes(k));
         const speech = !q.response_format.json_schema.schema.properties.line.enum;
-        const content = q.tools?.length && !JSON.stringify(q.messages).includes("可自行决定是否调用")
+        const content = q.tools?.length && (!options || selector) &&
+            !JSON.stringify(q.messages).includes("可自行决定是否调用")
           ? {
             type: "tool_use",
             name: "read_evidence",
@@ -136,6 +143,9 @@ export function offline(lib) {
             type: "text",
             text: JSON.stringify({
               move: "M1",
+              ...(q.response_format.json_schema.schema.properties.note
+                ? { note: q.response_format.json_schema.schema.properties.note.enum.at(-1) }
+                : {}),
               expression: "常态",
               cite: "无",
               line: speech ? "模拟台词，先核对公开记录。" : "",
@@ -168,10 +178,20 @@ export function adapter(
     baseline: baseline(),
     pairs: [],
   };
-  const route = async () => {
+  const route = async (option) => {
     pin();
-    const r = await connection.session.route();
+    const r = await connection.session.route(option);
     if (!modelInfo(r.exact).providerTag || !r.inventory) throw Error("invalid_route");
+    if (plan.study === "levels") {
+      if (!selected) {
+        selected = r;
+        history.route = { sdk: r.sdk, account: r.account, inventory: r.inventory };
+      }
+      if (["inventory", "account", "sdk"].some((k) => r[k] !== selected[k])) {
+        throw Error("route_changed");
+      }
+      return r;
+    }
     if (!selected) {
       selected = r;
       history.route = { ...modelInfo(r.exact), sdk: r.sdk, inventory: r.inventory, account: r.account };
@@ -201,7 +221,15 @@ export function adapter(
     },
     async request(path, { body, signal, guard, source }) {
       guard();
-      if (path === "/route" && !body) return route();
+      if (path === "/route" && !body) {
+        if (plan.study !== "levels") return route();
+        history.routePreviews = await preview((p) => {
+          guard();
+          return route(p);
+        });
+        output({ routePreviews: history.routePreviews });
+        return history.route;
+      }
       const id = plan.ids[step++];
       requireValid(source && id && path === "/pair/" + id && body?.batch === batch);
       const file = join(source.dir, source.id + "-results.json");
@@ -327,6 +355,7 @@ async function summary(id) {
     id,
     mode: receipt?.mode ?? data?.mode,
     route: data?.route,
+    routePreviews: data?.routePreviews,
     reason: receipt?.reason ?? "unconfirmed",
     loggedOut: receipt?.loggedOut ?? null,
     completed: receipt?.completed,
@@ -355,7 +384,9 @@ async function summary(id) {
     });
     if (row.verified.length) {
       console.table(row.verified.map((g) => ({
-        "场次": row.study === "lookup"
+        "场次": row.study === "levels"
+          ? levelNames[g.variant]
+          : row.study === "lookup"
           ? lookupNames[g.variant]
           : row.study === "context"
           ? contextNames[g.variant]
@@ -369,7 +400,9 @@ async function summary(id) {
         "结局": g.outcome === "paired" ? "同局面" : g.outcome,
         "请求": g.usage.calls,
         "查证": g.usage.tools,
-        ...(isContextStudy(row.study)
+        ...(row.study === "levels"
+          ? { "笔记": g.notes, "提名与密票": g.correct + "/" + g.questions, "路由变化": g.changed }
+          : isContextStudy(row.study)
           ? {
             "首轮 Token": g.firstTokens ?? "未知",
             "引用": g.citations,
@@ -452,7 +485,9 @@ async function main() {
         : site.zone + " · " + site.owner + " · 本机普通用户，计划使用 llm.chat。",
     );
     console.error(
-      plan.study === "lookup"
+      plan.study === "levels"
+        ? "五种路由预检 · 每案一场四席混合演出、三个保存点各试低中高。"
+        : plan.study === "lookup"
         ? "来源 " + plan.source + " · 14 个决策点，完整、目录、原文、目录定向、原文定向各一次。"
         : plan.study === "context"
         ? "来源 " + plan.source + " · 对质前分支两场，14 对 xLLM 上下文对照。"

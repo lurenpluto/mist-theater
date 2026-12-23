@@ -56,6 +56,118 @@
     if (!res.ok) throw Error(result.error);
     return result;
   }
+  const grades = [["low", "低"], ["medium", "中"], ["high", "高"]];
+  const rating = (level) => grades.find(([id]) => id === level)?.[1];
+  const actors = { level: "medium", overrides: {}, dynamic: false, budget: 36 };
+  let expanded = false, first;
+  function settings() {
+    const castOptions = cast.filter((c) => c.id !== seat).map((c) =>
+      `<label>${c.name}${
+        select(
+          "level-" + c.id,
+          c.name + "的档位",
+          [["", "跟随全局"], ...grades],
+          actors.overrides[c.id] ?? "",
+        )
+      }</label>`
+    ).join("");
+    return `<section class="mt-actors" aria-label="AI 演员设置">
+      <div class="mt-level"><strong>演员智能</strong>
+      <div class="mt-grades" role="group" aria-label="全局档位">${
+      grades.map(([level, title]) =>
+        `<button data-level="${level}" aria-pressed="${actors.level === level}">${title}</button>`
+      ).join("")
+    }</div>
+      <span id="level-msg"></span>
+      <button class="mt-link" id="adjust" aria-expanded="${expanded}" aria-controls="personal">${
+      expanded ? "收起设置 ↑" : "分席与预算 ↓"
+    }</button></div>
+      <div id="personal" ${expanded ? "" : "hidden"}>
+      <div class="mt-roles">${castOptions}
+      <label>请求上限${
+      select("budget", "本局模型请求上限", [24, 36, 48, 64].map((n) => [n, n + " 次"]), actors.budget)
+    }</label></div>
+      <div class="mt-switch"><label><input type="checkbox" id="dynamic" ${
+      actors.dynamic ? "checked" : ""
+    }> 按阶段调度</label>
+      <span>开场用低档，对质和密投用高档。设为低档的演员不升档。</span></div>
+      <p>各档由 AI 中心选模，可能使用同一模型。查证续答和失败的请求计入上限，费用按实际用量结算。</p>
+      <button class="mt-link" id="preview">仅检查系统路由</button> <span role="status" id="routes"></span></div>
+      <div class="mt-limit" id="limit"></div></section>`;
+  }
+  function preferences() {
+    return {
+      ...actors,
+      overrides: Object.fromEntries(Object.entries(actors.overrides).filter(([id]) => id !== seat)),
+    };
+  }
+  function updateSettings() {
+    for (const button of stage.querySelectorAll("[data-level]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.level === actors.level));
+    }
+    el("level-msg").textContent = ({
+      low: "最近三条行动 · 不查证",
+      medium: "跟随系统 · 按需查证",
+      high: "完整可见历史 · 最多查证两次",
+    })[actors.level];
+    const summary = Object.entries(preferences().overrides).map(([id, value]) =>
+      name(id) + " " + rating(value) + "档"
+    );
+    if (actors.dynamic) summary.push("按阶段调度");
+    el("limit").textContent = [...summary, "本局最多 " + actors.budget + " 次请求"].join("　·　");
+  }
+  function bindSettings() {
+    updateSettings();
+    for (const button of stage.querySelectorAll("[data-level]")) {
+      button.onclick = () => {
+        actors.level = button.dataset.level;
+        updateSettings();
+      };
+    }
+    el("adjust").onclick = () => {
+      expanded = !expanded;
+      el("personal").hidden = !expanded;
+      el("adjust").textContent = expanded ? "收起设置 ↑" : "分席与预算 ↓";
+      el("adjust").setAttribute("aria-expanded", String(expanded));
+    };
+    for (const { id } of cast) {
+      if (id === seat) continue;
+      const sel = el("level-" + id);
+      sel.onchange = () => {
+        if (sel.value) actors.overrides[id] = sel.value;
+        else delete actors.overrides[id];
+        updateSettings();
+      };
+    }
+    el("budget").onchange = () => {
+      actors.budget = Number(el("budget").value);
+      updateSettings();
+    };
+    el("dynamic").onchange = () => {
+      actors.dynamic = el("dynamic").checked;
+      updateSettings();
+    };
+    el("preview").onclick = async () => {
+      if (busy) return;
+      busy = true;
+      const button = el("preview"), status = el("routes");
+      button.disabled = true;
+      el("enter").disabled = true;
+      status.textContent = "正在检查…";
+      try {
+        const data = await post({ action: "preview" });
+        status.textContent = data.ready === 5
+          ? "三档与查证均可用 · " + data.distinct + " 条模型路由，未发起推理"
+          : "可用 " + data.ready + " / 5 · " + data.unavailable.join("、") + " 未确认";
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+        button.disabled = false;
+        el("enter").disabled = false;
+      }
+    };
+  }
   function lobby() {
     stage.innerHTML = `<section class="mt-head"><div class="mt-inline">${
       caseList.map((c, i) =>
@@ -80,12 +192,15 @@
         }</small></button>`
       ).join("")
     }</div>
+ ${live ? settings() : ""}
  <section class="mt-entry"><div><strong>${
       seat ? name(seat) + "　·　" + who(seat).job : "观众席　·　四人自动出演"
     }</strong><p>${seat ? "开场发言后，每人两轮调查。对质结束，四人密投。" : "仅可见公开行动和结局。"}${
       live ? " 继续演出将消耗 BuckyOS 模型额度。" : " 每步自动存档，可随时回来。"
     }</p></div>
- <label>先调查 ${select("first", "先调查", cast.map((c) => [c.id, c.name]), seat ?? "wei")}</label>
+ <label>先调查 ${
+      select("first", "先调查", cast.map((c) => [c.id, c.name]), first ?? seat ?? "wei")
+    }</label>
  <button class="mt-gold" id="enter">${seat ? "入座" : "观演"}　→</button></section>
  ${
       history.length
@@ -105,6 +220,8 @@
         }`
         : ""
     }`;
+    if (live) bindSettings();
+    el("first").onchange = () => first = el("first").value;
     el("enter").onclick = async () => {
       if (busy) return;
       busy = true;
@@ -115,6 +232,7 @@
           caseId: story.id,
           seat,
           first: el("first").value,
+          ...(live ? { actors: preferences() } : {}),
           mode,
         });
         location.assign(root + "?id=" + id);
@@ -354,19 +472,33 @@
     const action = el("action");
     if (state.phase === "closed") {
       const ending = state.frames.filter((f) => f.phase === "reveal" || f.title === "开票结果");
+      const summary = state.usage?.map((row) =>
+        `<p>${name(row.seat)}　${row.calls} 次请求 · ${row.checks} 次查证 · ${
+          row.tokens?.toLocaleString("zh-CN") ?? "未知"
+        } Token</p>`
+      ).join("");
       action.innerHTML = `<h2>本场落幕</h2>${
         ending.filter((f) => f.title !== "揭晓").map((f) =>
           `<p>${jump(f.eventId, f.title)}　${esc(f.caption)}</p>`
         ).join("")
       }<div class="mt-inline">${
         state.seat ? `<a class="mt-gold" href="${url}&read=${state.seat}">我的漫画 →</a>` : ""
-      }<a href="${url}&read=public">观众漫画 →</a><a href="${root}">再演一场</a></div>`;
+      }<a href="${url}&read=public">观众漫画 →</a><a href="${root}">再演一场</a></div>${
+        summary
+          ? `<details class="mt-tip"><summary>已采纳行动的用量</summary>${summary}<small>未完成的请求仍可能计费。实际费用请查看 AI 中心。</small></details>`
+          : ""
+      }`;
       return;
     }
     if (!state.moves) {
+      if (state.actors && state.actors.spent >= state.actors.budget) {
+        running = false;
+        action.innerHTML = "<h2>本场已达请求上限</h2><p>进度已保存，可以翻阅本场漫画。</p>";
+        return;
+      }
       const phrase = busy ? running ? "正在行动…" : "这一步结束后暂停" : running ? "演出中" : "已暂停";
-      action.innerHTML = `<div class="mt-head"><h2>${
-        name(state.actor)
+      action.innerHTML = `<div class="mt-head"><h2>${name(state.actor)}${
+        state.activeLevel ? " · " + rating(state.activeLevel) + "档" : ""
       } · ${phrase}</h2><button class="mt-gold" id="auto" ${busy && !running ? "disabled" : ""}>${
         running ? "暂停" : "继续演出　▶"
       }</button></div><p class="mt-tip">${
@@ -460,10 +592,18 @@
         `<div class="mt-head mt-status"><a href="${root}">‹ 选角</a><h2>${state.opening.title}</h2><span id="progress"></span><button id="sound" class="mt-link" aria-label="回合提示音" aria-pressed="false">♪ 关</button><a href="${url}&read=${
           state.seat ?? "public"
         }#latest">漫画 ↗</a></div>
+ <div id="actor-status" class="mt-limit"></div>
  <section class="mt-table"><div><div id="panel"></div><div id="action"></div><div id="since"></div></div><aside id="board"></aside></section>
  <p class="mt-tip">${state.opening.question}　·　${state.opening.majority} 票通过　·　${
           live ? "真实推理，提交后会继续调用模型" : "离线试玩"
         }　·　每步自动存档</p>`;
+    }
+    if (state.actors) {
+      const a = state.actors;
+      el("actor-status").textContent = cast.filter((c) =>
+        c.id !== state.seat
+      ).map((c) => c.name + " " + rating(a.overrides[c.id] ?? a.level)).join("　") +
+        (a.dynamic ? "　·　按阶段调度" : "") + "　·　请求 " + a.spent + " / " + a.budget;
     }
     el("progress").textContent = phase[state.phase] + (state.round ? " " + state.round + "/2" : "") +
       "　" + state.revision + " / " + state.total;

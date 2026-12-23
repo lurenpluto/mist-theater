@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { plans } from "../ai/actors.ts";
 import { type Run } from "../engine/play.ts";
 import { type Archive } from "../engine/store.ts";
 import { type Session } from "../ai/experiment.ts";
@@ -99,9 +100,41 @@ export function stage(db: Archive, owner: string, connect?: Connect, local = fal
       if (text.length > 2048) return new Response(null, { status: 413 });
       const input = JSON.parse(text);
       if (busy) return json({ error: "上一步还在进行，请稍候再刷新。" }, 409);
+      if (input.action === "preview" && connect && !id) {
+        busy = true;
+        try {
+          const access = await connect();
+          try {
+            const routes = new Set<string>();
+            const unavailable: string[] = [];
+            for (const { level, tools, route } of plans) {
+              request.signal.throwIfAborted();
+              const r = await access.session.route(route).catch(() => null);
+              if (r?.exact) {
+                routes.add(r.exact);
+              } else {
+                const grade = { low: "低", medium: "中", high: "高" }[level];
+                unavailable.push(grade + (tools ? "档查证" : "档直答"));
+              }
+            }
+            return json({
+              ready: plans.length - unavailable.length,
+              distinct: routes.size,
+              unavailable,
+            });
+          } finally {
+            await access.close();
+          }
+        } finally {
+          busy = false;
+        }
+      }
       if (input.action === "create" && !id) {
         if (input.mode !== mode) throw Error("mode_mismatch");
-        const run = db.create(castGame(input.caseId, input.seat, mode, owner, input.first));
+        if (input.actors === null) throw Error("invalid_actors");
+        const run = db.create(
+          castGame(input.caseId, input.seat, mode, owner, input.first, input.actors),
+        );
         return json({ id: run.game.id });
       }
       if (!id) throw Error("no_game");
@@ -140,6 +173,10 @@ export function stage(db: Archive, owner: string, connect?: Connect, local = fal
       }
       const errors: Record<string, string> = {
         mode_mismatch: "请用开局时的排演模式进入。",
+        invalid_actors: "请检查演员档位和本局请求上限，真人席无需设置。",
+        budget_exhausted: "本局模型请求已达上限。已保存进度，可以回看本场。",
+        budget_or_stale: "进度或请求余额有变化，请刷新本场。",
+        no_candidate_model: "AI 中心没有符合当前用途的可用模型，请检查结构化输出与工具能力。",
         invalid_line: "请填写一句 80 字以内的台词，不含换行或尖括号。",
         private_reference: "这条原话没有向所有听众公开。",
         stale: "进度已经改变，请刷新本场。",

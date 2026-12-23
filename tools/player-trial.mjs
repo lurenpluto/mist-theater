@@ -58,7 +58,7 @@ export async function trial({ db, id, base, session, row, guard, signal, progres
   const tasks = new Set();
   for (const variant of (seat === "xiaoman" ? ["show", "seal"] : ["timer"])) {
     guard();
-    let run = db.create(castGame(id, seat, "model", owner));
+    let run = db.create(castGame(id, seat, "model", owner, seat, null));
     const game = { id: run.game.id, variant, decisions: [] };
     record.games.push(game);
     let human = 0;

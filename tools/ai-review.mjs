@@ -8,6 +8,11 @@ import { facts } from "../app/engine/state.ts";
 import { candidates } from "../app/domain/review.ts";
 import { providerCost } from "../app/ai/report.ts";
 import { contextReview, isContextStudy, sources } from "./context-trial.mjs";
+import { analyze } from "../../buckyos-app-cookbook/tools/ai-usage/index.mjs";
+import { evidenceReader } from "../app/ai/models.ts";
+import { actorPlan, configure } from "../app/ai/actors.ts";
+import { prepare } from "../app/ai/scene.ts";
+import { levelNames } from "./level-trial.mjs";
 import { trialNames } from "./player-trial.mjs";
 import { escape } from "../app/programme.ts";
 import { page } from "../app/reader/page.ts";
@@ -367,12 +372,161 @@ export function playerReview(db, history, base = ".local") {
   );
 }
 
+export function levelReview(db, history, base = ".local") {
+  assert.equal(history.study, "levels");
+  assert.ok(history.pairs.length);
+  const groups = Object.keys(levelNames);
+  const rows = Object.fromEntries(groups.map((k) => [k, []]));
+  const seen = new Set();
+  const shows = [];
+  let billed = 0, free = 0, unknown = false;
+  for (const row of history.pairs) {
+    assert.ok(row.passed && row.study === "levels" && uuid.test(row.id));
+    const dir = join(base, "ai", row.id);
+    const record = read(join(dir, "trace.json"));
+    assert.deepEqual([record.account, record.caseId, record.study], [
+      history.route.account,
+      row.caseId,
+      history.study,
+    ]);
+    assert.deepEqual(record.games.map((g) => g.variant), groups);
+    const [mixed, low] = record.games;
+    assert.ok(uuid.test(mixed.id));
+    const run = db?.load(mixed.id);
+    const actions = run?.log.filter((x) => x.event.kind === "action");
+    if (run) {
+      assert.equal(run.game.phase, "closed");
+      assert.equal(run.game.mystery.id, row.caseId);
+      assert.equal(run.play.participation.owner, "levels");
+      assert.equal(run.play.actors.spent, metrics(mixed.decisions).requests);
+      assert.equal(actions.length, mixed.decisions.length);
+    }
+    const checkpoints = low.decisions.map((d) => d.revision);
+    assert.equal(new Set(checkpoints).size, 3);
+    for (const [index, game] of record.games.entries()) {
+      const v = row.verified[index];
+      const ds = game.decisions;
+      const report = analyze(read(join(dir, game.variant + ".json")));
+      assert.deepEqual(report, analyze(usage(game)));
+      assert.deepEqual(report, v.usage);
+      assert.equal(v.variant, game.variant);
+      assert.equal(v.credit, game.billing?.credit ?? null);
+      if (index) assert.deepEqual(ds.map((d) => d.revision), checkpoints);
+      billed += game.billing?.events ?? 0;
+      free += game.billing?.creditStatuses?.free ?? 0;
+      unknown ||= providerCost(game.billing, metrics(ds)) === null;
+      let spent = 0;
+      for (const d of ds) {
+        assert.equal(d.source, "model");
+        assert.equal(d.calls.length, d.tools + 1);
+        assert.equal(d.seat, mixed.decisions[d.revision].seat);
+        for (const c of d.calls) {
+          if (c.taskId) {
+            assert.ok(!seen.has(c.taskId));
+            seen.add(c.taskId);
+          }
+        }
+        if (run) {
+          const entry = actions[d.revision];
+          const play = { ...run.play, actors: { ...run.play.actors, spent } };
+          if (index) configure(play, { level: game.variant });
+          const prefix = {
+            game: { ...run.game, revision: d.revision, phase: entry.frame.phase },
+            play,
+            log: run.log.slice(0, entry.event.sequence - 1),
+          };
+          const plan = actorPlan(prefix), turn = prepare(prefix, "full", plan);
+          assert.deepEqual([d.seat, d.phase, d.level, d.driver, d.inputHash], [
+            turn.seat,
+            prefix.game.phase,
+            plan.level,
+            turn.driver,
+            turn.hash,
+          ]);
+          assert.ok(d.tools <= plan.checks);
+          assert.equal(d.rejectedTools, 0);
+          assert.equal(d.queries?.length ?? 0, d.tools);
+          const checked = { tools: 0, rejectedTools: 0 };
+          if (d.tools) {
+            const reader = evidenceReader(turn, checked, new AbortController().signal);
+            for (const query of d.queries) reader.call({ query });
+          }
+          assert.equal(d.toolQuery, checked.toolQuery);
+          assert.equal(d.toolResultHash, checked.toolResultHash, "tool_result_changed");
+          if (!index) {
+            assert.equal(entry.event.eventId, d.acceptedEventId);
+            assert.deepEqual(entry.actor.calls, d.calls);
+            assert.equal(!!entry.actor.note, d.noted);
+            if (entry.actor.note) assert.ok(turn.notes.includes(entry.actor.note));
+            spent += d.calls.length;
+          }
+        }
+      }
+      rows[game.variant].push(...ds);
+    }
+    assert.equal(metrics(record.games.flatMap((g) => g.decisions)).requests, row.requests);
+    shows.push(
+      `<article class="ticket"><small>${
+        ({ solved: "查明真相", mistaken: "误判", undecided: "表决未通过" })[mixed.outcome]
+      }</small>
+      <h2>${escape(record.title)}</h2><p>混合演出 ${mixed.decisions.length} 步 · ${
+        n(metrics(mixed.decisions).totalTokens)
+      } Token</p>
+      <div class="strip"><a href="${row.id}/index.html">查看三处对照</a><a href="../replays/${mixed.id}/public.html">观众漫画</a></div></article>`,
+    );
+  }
+  const m = metrics(Object.values(rows).flat());
+  const peak = Math.max(...groups.slice(1).map((k) => metrics(rows[k]).totalTokens ?? 0));
+  const cards = groups.slice(1).map((k) => {
+    const ds = rows[k], data = metrics(ds);
+    const correct = ds.filter((d) => d.correct).length,
+      scored = ds.filter((d) => d.correct !== undefined).length;
+    return `<article class="ticket"><small>${levelNames[k]}档　·　${ds.length} 个决策点</small>
+      <h2>${n(data.totalTokens)} Token</h2>
+      ${
+      peak && data.totalTokens != null
+        ? `<div class="scale" aria-hidden="true"><i style="width:${
+          100 * data.totalTokens / peak
+        }%"></i></div>`
+        : ""
+    }
+      <p>输入 ${n(data.inputTokens)}　输出 ${n(data.outputTokens)}</p>
+      <p>中位耗时 ${sec(data.medianMs)} · 查证 ${data.tools} 次</p>
+      <p>提名与密票符合案情 ${correct} / ${scored} · 留下笔记 ${
+      ds.filter((d) => d.noted).length
+    } 次</p></article>`;
+  });
+  return page(
+    "三档演员",
+    "档位实验",
+    `<style>
+    .shelf{margin:18px 0 26px}.scale{height:5px;background:#112b29;margin-top:18px}
+    .scale i{display:block;height:100%;background:var(--gold)}
+    .ticket{overflow-wrap:anywhere}footer{color:var(--faint)}
+    @media(min-width:930px){.shelf.bands{grid-template-columns:repeat(3,minmax(0,1fr))}.bands .ticket{padding:20px}}
+    </style><div class="ribbon"><h1>同一局面，三档演员</h1><span class="view">${
+      db ? "真实推理" : "离线合成"
+    }</span></div>
+  <p>共 ${m.requests} 次请求 · ${n(m.totalTokens)} Token · ${m.tools} 次查证。实际模型　${
+      m.models.map(escape).join(" / ")
+    }</p>
+  <p>${
+      db ? "已按原局事件和本席笔记重算提示摘要。" : "合成数据仅验证流程与次数。"
+    }以下三档只比较相同保存点，混合演出单列。资料范围、工具和笔记随档位变化，平台可能选择相同模型。</p>
+  <div class="shelf bands">${cards.join("")}</div><h2>混合演出</h2>
+  <div class="shelf">${shows.join("")}</div>
+  <footer>匹配账单 ${billed} / ${m.requests}，其中免费 ${free} 次。${
+      unknown ? "供应商成本未知。" : ""
+    }对照详情含剧透和密票，请只分享观众漫画。</footer>`,
+  );
+}
+
 function renderStudy(ids, study) {
   assert.equal(ids.length, 1);
   assert.match(ids[0], /^[0-9a-f]{16}$/);
   const path = join(".local", "test-grant", ids[0]);
   const end = read(path + ".json"), history = read(path + "-results.json");
-  const demo = end.mode === "demo" && isContextStudy(study);
+  const demo = end.mode === "demo" && (study === "levels" || isContextStudy(study));
   assert.ok(end.mode === history.mode && end.reason === "exhausted" && history.study === study);
   assert.ok(
     demo
@@ -382,6 +536,7 @@ function renderStudy(ids, study) {
   assert.equal(history.pairs.length, end.completed * history.cases.length);
   const db = demo ? null : new Archive(".local/theater.sqlite", { readOnly: true });
   try {
+    if (study === "levels") return levelReview(db, history, demo ? ".local/grant-demo" : ".local");
     if (isContextStudy(study)) {
       const source = sources(".local/test-grant", ".local/theater.sqlite", history.source, study);
       return contextReview(history, source, demo ? ".local/grant-demo" : ".local", db);
@@ -395,10 +550,12 @@ function renderStudy(ids, study) {
 if (import.meta.main) {
   const [caseId, ...ids] = process.argv.slice(2);
   try {
-    const batches = (caseId === "player" || isContextStudy(caseId)) ? null : collect(ids, caseId);
+    const batches = (caseId === "player" || caseId === "levels" || isContextStudy(caseId))
+      ? null
+      : collect(ids, caseId);
     const data = batches ? render(batches) : renderStudy(ids, caseId);
     const key = batches ? batches.map((b) => b.id).join(",") : caseId + "/" + ids[0];
-    const demo = isContextStudy(caseId) &&
+    const demo = (caseId === "levels" || isContextStudy(caseId)) &&
       read(join(".local", "test-grant", ids[0] + ".json")).mode === "demo";
     const dest = (demo ? ".local/grant-demo" : ".local") + "/ai/review-" + digest(key).slice(0, 16) +
       ".html";
@@ -406,7 +563,7 @@ if (import.meta.main) {
     console.log(dest);
   } catch {
     console.error(
-      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs lookup <授权编号>、context <授权编号>、player <授权编号> 或 last-vote <授权编号> [更多编号]",
+      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs levels <授权编号>、lookup <授权编号>、context <授权编号>、player <授权编号> 或 last-vote <授权编号> [更多编号]",
     );
     process.exitCode = 1;
   }

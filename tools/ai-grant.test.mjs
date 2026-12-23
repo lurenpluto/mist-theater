@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { control, createGrant } from "../../buckyos-app-cookbook/tools/test-grant/grant.mjs";
 import { loadSdk } from "../app/ai/gateway.ts";
 import { Archive } from "../app/engine/store.ts";
 import { lookupBreakdown, lookupStats } from "./lookup-report.mjs";
-import { playerReview } from "./ai-review.mjs";
+import { levelReview, playerReview } from "./ai-review.mjs";
 import { contextReview, pairedStats, sources } from "./context-trial.mjs";
 import { inspectSeats } from "./ai-validation.mjs";
 import { adapter, launch, offline, planFor, readGrant } from "./ai-grant.mjs";
@@ -164,6 +172,75 @@ function fixture(t, args, source) {
     JSON.parse(readFileSync(join(base, id + suffix + ".json"), "utf8"));
   return { plan, state, log, controller, setup, conn, base, ready: ready.promise, run, result };
 }
+
+test("三档同局面与分阶段混演，预检和每次查证续答同一用途，真实模型可不同", async (t) => {
+  const f = fixture(t, ["auto", "--study", "levels"]);
+  const profiles = new Set(), keys = new Set();
+  let checked;
+  const originalRoute = f.conn.session.route;
+  const originalChat = f.conn.session.chat;
+  f.conn.session.route = async (option) => {
+    checked = structuredClone(option);
+    const profile = option.policy?.profile ?? "inherit";
+    profiles.add(profile);
+    return { ...await originalRoute(), exact: profile + "@fixture" };
+  };
+  f.conn.session.chat = async (q, signal) => {
+    assert.equal(q.logical_model, "llm.chat");
+    assert.ok(!("exact_model" in q || "reasoning_effort" in q || "route_group" in q));
+    assert.deepEqual(q.policy, checked.policy);
+    assert.deepEqual(q.disable, { web_search: true });
+    assert.deepEqual(q.requirements, checked.requirements);
+    assert.ok(!keys.has(q.idempotency_key));
+    keys.add(q.idempotency_key);
+    return await originalChat(q, signal);
+  };
+  const done = await f.run();
+  const { id } = await f.ready;
+  const result = f.result(id, "-results");
+  assert.equal(done.reason, "exhausted");
+  assert.deepEqual(profiles, new Set(["fast", "quality", "inherit"]));
+  assert.equal(result.routePreviews.length, 5);
+  assert.equal(keys.size, 83);
+  assert.equal(done.reservedModelRequests, 83);
+  const db = new Archive(join(f.base, "database.sqlite"), { readOnly: true });
+  try {
+    assert.match(levelReview(db, result, f.base), /同一局面/);
+    const old = result.pairs[0].verified[0].usage.calls;
+    result.pairs[0].verified[0].usage.calls++;
+    assert.throws(() => levelReview(db, result, f.base));
+    result.pairs[0].verified[0].usage.calls = old;
+    const file = join(f.base, "ai", result.pairs[0].id, "trace.json");
+    const original = readFileSync(file, "utf8");
+    const altered = JSON.parse(original);
+    const high = altered.games[3].decisions[0];
+    assert.deepEqual(high.queries, ["E1", "T1"]);
+    high.queries[0] = "T2";
+    writeFileSync(file, JSON.stringify(altered));
+    assert.throws(() => levelReview(db, result, f.base), /tool_result_changed/);
+    writeFileSync(file, original);
+  } finally {
+    db.close();
+  }
+  for (const row of result.pairs) {
+    assert.ok(row.passed && row.requests === row.cap);
+    assert.equal(row.matchedInputs, 3);
+    assert.deepEqual(row.verified.slice(1).map((g) => [g.variant, g.usage.calls, g.usage.tools]), [
+      ["low", 3, 0],
+      ["medium", 5, 2],
+      ["high", 9, 6],
+    ]);
+    assert.ok(row.verified.every((g) => g.changed === g.usage.calls && g.usage.totalTokens === null));
+    const trace = readFileSync(join(f.base, "ai", row.id, "trace.json"), "utf8");
+    assert.doesNotMatch(trace, /@fixture|采信 |存疑 /);
+    const [mixed, ...groups] = JSON.parse(trace).games;
+    assert.equal(mixed.decisions.length, row.cap - 21);
+    assert.ok(groups[2].decisions.some((d) => d.noted));
+    for (const d of groups[2].decisions) {
+      assert.equal(new Set(d.queries).size, 2);
+    }
+  }
+});
 
 test("CLI 只接受固定案件和有界批数，控制命令不能改计划", () => {
   assert.equal(planFor(["open"]).batches, 0);

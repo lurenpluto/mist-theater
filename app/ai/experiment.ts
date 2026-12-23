@@ -1,3 +1,4 @@
+import type { Level, Preference } from "./actors.ts";
 import { digest } from "../engine/hash.ts";
 import { productions } from "../content/fogport/productions.ts";
 import type { Decision } from "../domain/session.ts";
@@ -13,19 +14,27 @@ import {
   studyVariants,
   type Variant,
 } from "./scene.ts";
-import { type Call, type Chat, type Host, infer, limits, modelInfo, reason } from "./models.ts";
+import {
+  type Call,
+  type Chat,
+  type Host,
+  infer,
+  limits,
+  modelInfo,
+  reason,
+  type Trace,
+} from "./models.ts";
 
-export interface Measured extends Omit<Decision, "source"> {
+export interface Measured extends Omit<Decision, "source">, Trace {
   source: "pending" | "rejected" | "model" | "local";
   reusedFrom?: string;
   calls: Call[];
   late?: boolean;
+  level?: Level;
+  planned?: ReturnType<typeof modelInfo>;
   driver: Driver;
   phase: string;
   inputHash: string;
-  rejectedTools: number;
-  toolResultHash?: string;
-  toolQuery?: string;
   error?: string;
   action?: string;
   citations?: number;
@@ -38,7 +47,7 @@ export interface Route {
   routeMs: number;
 }
 export interface Session {
-  route: () => Promise<Route>;
+  route: (preference?: Preference) => Promise<Route>;
   chat: Chat;
   host: Host;
   bill?: (keys: string[]) => Promise<Billing>;

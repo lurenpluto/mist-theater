@@ -23,10 +23,8 @@ async function main() {
   Deno.addSignalListener("SIGTERM", stopNow);
   try {
     const session = account.session;
-    const route = await session.route();
     const chat = session.chat;
     let left = 64;
-    session.route = () => Promise.resolve(route);
     session.chat = (q, signal) => {
       if (!left) throw Error("session_limit");
       stop.signal.throwIfAborted();

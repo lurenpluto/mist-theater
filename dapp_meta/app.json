@@ -2,7 +2,7 @@
   "schema_version": 1,
   "did": "did:bns:mist-theater.lurenpluto",
   "name": "mist-theater",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "owner": "did:bns:lurenpluto",
   "author": "did:bns:lurenpluto",
   "show_name": "迷雾剧场",
