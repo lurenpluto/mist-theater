@@ -7,7 +7,7 @@ import { metrics, usage } from "../app/ai/experiment.ts";
 import { facts } from "../app/engine/state.ts";
 import { candidates } from "../app/domain/review.ts";
 import { providerCost } from "../app/ai/report.ts";
-import { contextReview, sources } from "./context-trial.mjs";
+import { contextReview, isContextStudy, sources } from "./context-trial.mjs";
 import { trialNames } from "./player-trial.mjs";
 import { escape } from "../app/programme.ts";
 import { page } from "../app/reader/page.ts";
@@ -372,7 +372,7 @@ function renderStudy(ids, study) {
   assert.match(ids[0], /^[0-9a-f]{16}$/);
   const path = join(".local", "test-grant", ids[0]);
   const end = read(path + ".json"), history = read(path + "-results.json");
-  const demo = end.mode === "demo" && study === "context";
+  const demo = end.mode === "demo" && isContextStudy(study);
   assert.ok(end.mode === history.mode && end.reason === "exhausted" && history.study === study);
   assert.ok(
     demo
@@ -382,8 +382,8 @@ function renderStudy(ids, study) {
   assert.equal(history.pairs.length, end.completed * history.cases.length);
   const db = demo ? null : new Archive(".local/theater.sqlite", { readOnly: true });
   try {
-    if (study === "context") {
-      const source = sources(".local/test-grant", ".local/theater.sqlite", history.source);
+    if (isContextStudy(study)) {
+      const source = sources(".local/test-grant", ".local/theater.sqlite", history.source, study);
       return contextReview(history, source, demo ? ".local/grant-demo" : ".local", db);
     }
     return playerReview(db, history);
@@ -395,10 +395,10 @@ function renderStudy(ids, study) {
 if (import.meta.main) {
   const [caseId, ...ids] = process.argv.slice(2);
   try {
-    const batches = ["player", "context"].includes(caseId) ? null : collect(ids, caseId);
+    const batches = (caseId === "player" || isContextStudy(caseId)) ? null : collect(ids, caseId);
     const data = batches ? render(batches) : renderStudy(ids, caseId);
     const key = batches ? batches.map((b) => b.id).join(",") : caseId + "/" + ids[0];
-    const demo = caseId === "context" &&
+    const demo = isContextStudy(caseId) &&
       read(join(".local", "test-grant", ids[0] + ".json")).mode === "demo";
     const dest = (demo ? ".local/grant-demo" : ".local") + "/ai/review-" + digest(key).slice(0, 16) +
       ".html";
@@ -406,7 +406,7 @@ if (import.meta.main) {
     console.log(dest);
   } catch {
     console.error(
-      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs context <授权编号>、player <授权编号> 或 last-vote <授权编号> [更多编号]",
+      "复盘未通过，请检查案件、授权编号、版本和完整存档。用法　node tools/ai-review.mjs lookup <授权编号>、context <授权编号>、player <授权编号> 或 last-vote <授权编号> [更多编号]",
     );
     process.exitCode = 1;
   }

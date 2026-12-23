@@ -7,7 +7,8 @@ import { commands, control, requireValid } from "../../buckyos-app-cookbook/tool
 import { password, zoneCheck } from "../../buckyos-app-cookbook/tools/pikg-delivery/runtime.mjs";
 import { gateway, loadSdk } from "../app/ai/gateway.ts";
 import { limits, modelInfo, reason } from "../app/ai/models.ts";
-import { contextNames, sources } from "./context-trial.mjs";
+import { lookupNames } from "./lookup-report.mjs";
+import { contextNames, isContextStudy, sources } from "./context-trial.mjs";
 import { trialNames } from "./player-trial.mjs";
 import { studyLabel } from "../app/ai/scene.ts";
 import { digest } from "../app/engine/hash.ts";
@@ -20,6 +21,7 @@ const help = `在迷雾剧场根目录运行 node tools/ai-grant.mjs <命令>
   auto    本机隐藏登录一次，直接跑完，默认 1 批
   open    登录并等待控制命令，未指定批数时只读
   选项    --case last-vote|empty-stage|both   --minutes 1..1440   --batches 1..9999
+  --study lookup --source ID     同一批 player 存档的 14 个时刻，五种上下文与查证组合，每批最多 140 次推理
   --study context --source ID    使用一批已完成的两案 player 实测。两条分支及 14 组同局面查证对照，每批最多 76 次推理
   --study player    真人席用固定输入，三席模型。首案公开与保密两场，次案时间线一场，两案共限 64 次请求
   --study xiaoman   《最后一票》四场，查证策略与调查顺序分别对照，共用开场，每批最多 71 次推理
@@ -50,7 +52,7 @@ export function planFor([command, ...args]) {
     requireValid(/^[1-9]\d{0,3}$/.test(v) && Number(v) <= maximum);
     return Number(v);
   };
-  const context = values.study === "context";
+  const context = isContextStudy(values.study);
   const choice = values.case ?? (context ? "both" : "last-vote");
   requireValid(
     context
@@ -121,9 +123,15 @@ export function offline(lib) {
           routeMs: 0,
         }),
       chat(q) {
+        const selector = q.tools?.[0]?.args_json_schema?.properties?.query?.enum?.[0];
         const speech = !q.response_format.json_schema.schema.properties.line.enum;
         const content = q.tools?.length && !JSON.stringify(q.messages).includes("可自行决定是否调用")
-          ? { type: "tool_use", name: "read_evidence", args: {}, call_id: crypto.randomUUID() }
+          ? {
+            type: "tool_use",
+            name: "read_evidence",
+            args: selector ? { query: selector } : {},
+            call_id: crypto.randomUUID(),
+          }
           : {
             type: "text",
             text: JSON.stringify({
@@ -149,7 +157,7 @@ export function adapter(
   plan,
   { login, pin, version, base, archive, output = print, source: setupSource },
 ) {
-  if (plan.study === "context") requireValid(setupSource?.grant === plan.source);
+  if (isContextStudy(plan.study)) requireValid(setupSource?.grant === plan.source);
   let connection, selected, batch = 0, step = 0;
   const history = {
     mode: plan.command,
@@ -347,7 +355,9 @@ async function summary(id) {
     });
     if (row.verified.length) {
       console.table(row.verified.map((g) => ({
-        "场次": row.study === "context"
+        "场次": row.study === "lookup"
+          ? lookupNames[g.variant]
+          : row.study === "context"
           ? contextNames[g.variant]
           : row.study === "player"
           ? trialNames[g.variant]
@@ -359,7 +369,7 @@ async function summary(id) {
         "结局": g.outcome === "paired" ? "同局面" : g.outcome,
         "请求": g.usage.calls,
         "查证": g.usage.tools,
-        ...(row.study === "context"
+        ...(isContextStudy(row.study)
           ? {
             "首轮 Token": g.firstTokens ?? "未知",
             "引用": g.citations,
@@ -431,8 +441,8 @@ async function main() {
       version: site.version,
       base: demo ? ".local/grant-demo" : ".local",
       archive: demo ? ":memory:" : ".local/theater.sqlite",
-      source: plan.study === "context"
-        ? sources(directory, ".local/theater.sqlite", plan.source)
+      source: isContextStudy(plan.study)
+        ? sources(directory, ".local/theater.sqlite", plan.source, plan.study)
         : undefined,
     });
     console.error(
@@ -442,7 +452,9 @@ async function main() {
         : site.zone + " · " + site.owner + " · 本机普通用户，计划使用 llm.chat。",
     );
     console.error(
-      plan.study === "context"
+      plan.study === "lookup"
+        ? "来源 " + plan.source + " · 14 个决策点，完整、目录、原文、目录定向、原文定向各一次。"
+        : plan.study === "context"
         ? "来源 " + plan.source + " · 对质前分支两场，14 对 xLLM 上下文对照。"
         : plan.study === "player"
         ? "真人席自动验收，固定输入与三名模型演员。"

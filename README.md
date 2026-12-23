@@ -83,6 +83,24 @@ node tools/ai-grant.mjs report "$ID"
 node tools/ai-review.mjs context "$ID"
 ```
 
+### 保留物证原文和定向查证
+
+`lookup` 单独测试 14 个原始决策点，不重复生成分支结局。使用三场 `player` 实测的已结束授权编号作为 `PLAYER_ID`，保留原始 SQLite、调用轨迹和结束回执。先试合成响应，真实授权另开窗口。
+
+```bash
+node tools/ai-grant.mjs demo --study lookup --source "$PLAYER_ID"
+node tools/ai-grant.mjs open --study lookup --source "$PLAYER_ID" --minutes 120 --batches 1
+```
+
+真实窗口按[分批授权](#分批授权给本机助手)执行一次 `run`，账户可能扣费。每批串行重测五组，共 70 个决策，最多 140 次推理。各组只读来源并在内存中执行。把 `ID` 设为新批次的编号，结束后在本机复核。
+
+```bash
+node tools/ai-grant.mjs report "$ID"
+node tools/ai-review.mjs lookup "$ID"
+```
+
+[五组设计与测量](docs/ai-trial-2026-12-19-lookup.md)涵盖完整基准、短历史配目录或原文，以及相应的全量、定向查证。[本轮实测](docs/ai-trial-2026-12-19-lookup.md#真实模型结果)中，保留物证原文、缩短历史并使用定向工具的组合比同批完整组少用 13.2% Token，中位耗时接近。复盘页对照动作、首轮与续答开销，并单列两边都查证的相同局面。模拟页和真实页均含私人选项，勿公开。
+
 ## 生成可离线打开的漫画
 
 ```bash

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { analyze } from "../../buckyos-app-cookbook/tools/ai-usage/index.mjs";
 import { metrics, usage } from "../app/ai/experiment.ts";
-import { evidencePayload, limits, modelInfo } from "../app/ai/models.ts";
+import { evidencePayload, evidenceSpec, limits, modelInfo } from "../app/ai/models.ts";
 import { prepare, schema } from "../app/ai/scene.ts";
 import { candidates } from "../app/domain/review.ts";
 import { Archive } from "../app/engine/store.ts";
@@ -14,7 +14,8 @@ import { partner, perspective, submit } from "../app/play/game.ts";
 import { page, views } from "../app/reader/page.ts";
 import { escape } from "../app/programme.ts";
 import { exportRun } from "./rehearse.ts";
-
+import { inspectQueries, lookupModes, lookupPage } from "./lookup-report.mjs";
+export const isContextStudy = (study) => study === "context" || study === "lookup";
 export const contextNames = {
   show: "分支 · 公开底片",
   seal: "分支 · 保留底片",
@@ -23,10 +24,19 @@ export const contextNames = {
 };
 export const contextBudget = { "last-vote": 60, "empty-stage": 16 };
 const owner = "trial";
-const modes = ["full", "compact"];
+const originalModes = ["full", "compact"];
+export const lookupBudget = {
+  "last-vote": 10 * lookupModes.length * 2,
+  "empty-stage": 4 * lookupModes.length * 2,
+};
+function orderFor(modes, index) {
+  const pos = modes === originalModes ? 0 : Math.floor(index / 2) % modes.length;
+  const rotated = [...modes.slice(pos), ...modes.slice(0, pos)];
+  return index % 2 ? rotated.reverse() : rotated;
+}
 const variants = { "last-vote": ["show", "seal"], "empty-stage": ["timer"] };
 
-export function sources(dir, file, id) {
+export function sources(dir, file, id, study = "context") {
   assert.match(id, /^[0-9a-f]{16}$/);
   const read = (s) => JSON.parse(readFileSync(join(dir, id + s + ".json"), "utf8"));
   const end = read(""), data = read("-results");
@@ -77,7 +87,7 @@ export function sources(dir, file, id) {
       }
     }
     assert.equal(new Set(Object.values(seeds).map((s) => s.id)).size, 3);
-    checkStart(probe.fork(db, seeds.show.id, 12, owner));
+    if (study === "context") checkStart(probe.fork(db, seeds.show.id, 12, owner));
     return { file, seeds, grant: id, past: metrics(past) };
   } finally {
     probe.close();
@@ -110,7 +120,7 @@ function publicSuspects(r) {
   return r.play.troupe.cast.filter((c) => found.includes(c.id)).map((c) => c.name);
 }
 
-function comparable(state) {
+function comparable(state, lookup) {
   const full = prepare(state), short = prepare(state, "compact");
   assert.deepEqual(schema(full), schema(short));
   assert.deepEqual(full.moves, short.moves);
@@ -119,7 +129,27 @@ function comparable(state) {
   assert.deepEqual(b.已见行动, a.已见行动.slice(-3));
   assert.deepEqual(b.证物, a.证物.map((d) => d.slice(0, 3)));
   assert.deepEqual(b, { ...a, 证物: b.证物, 已见行动: b.已见行动, 资料: b.资料 });
-  return { full, compact: short };
+  if (!lookup) return { full, compact: short };
+  const history = prepare(state, "history"),
+    targeted = prepare(state, "targeted"),
+    combined = prepare(state, "combined");
+  assert.deepEqual(JSON.parse(history.prompt), {
+    ...a,
+    已见行动: b.已见行动,
+    资料: "仅列最近三条可见行动。更早证词和时间线可用 read_evidence 查阅。",
+  });
+  assert.equal(targeted.prompt, short.prompt);
+  assert.equal(combined.prompt, history.prompt);
+  assert.deepEqual(evidenceSpec(full), evidenceSpec(history));
+  assert.deepEqual(evidenceSpec(targeted), evidenceSpec(combined));
+  assert.ok(targeted.targeted && combined.targeted);
+  for (const t of [history, targeted, combined]) {
+    assert.deepEqual(t.documents, full.documents);
+    assert.deepEqual(t.lookup, full.lookup);
+    assert.deepEqual(t.moves, full.moves);
+    assert.deepEqual(schema(t), schema(full));
+  }
+  return { full, compact: short, history, targeted, combined };
 }
 
 export async function contextTrial(
@@ -131,8 +161,9 @@ export async function contextTrial(
   const dir = join(base, "ai", row.id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   row.report = join(dir, "index.html");
+  const lookup = row.study === "lookup", modes = lookup ? lookupModes : originalModes;
   const record = {
-    study: "context",
+    study: row.study,
     caseId: id,
     account: route.account,
     sdk: route.sdk,
@@ -164,7 +195,8 @@ export async function contextTrial(
     const { run: next, trace: d } = await partner(target, run, session, stop, guard, mode);
     assert.ok(d.source === "model" && !d.rejectedTools && d.calls.length === 1 + d.tools);
     assert.equal(d.inputHash, t.hash);
-    if (d.tools) assert.equal(d.toolResultHash, digest(evidencePayload(t)));
+    const output = d.tools ? evidencePayload(t, d.toolQuery) : "";
+    if (d.tools) assert.equal(d.toolResultHash, digest(output));
     for (const c of d.calls) {
       if (c.taskId) {
         assert.ok(!seen.has(c.taskId));
@@ -185,6 +217,9 @@ export async function contextTrial(
     g.decisions.push({
       ...d,
       ...meta,
+      ...(lookup
+        ? { toolChars: output.length, specHash: digest(JSON.stringify(evidenceSpec(t))) }
+        : {}),
       chars: t.prompt.length,
       choice: pick.code,
       label: pick.label,
@@ -239,7 +274,7 @@ export async function contextTrial(
       assert.equal(digest(JSON.stringify(original.load(seed.id))), seed.hash);
       record.seeds[tag] = seed;
     }
-    if (id === "last-vote") {
+    if (!lookup && id === "last-vote") {
       let prefix;
       for (const variant of ["show", "seal"]) {
         const g = group(variant);
@@ -278,16 +313,16 @@ export async function contextTrial(
         await finish(g, suffix.find((r) => r.event.kind === "reveal").event.verdict.outcome);
       }
     }
-    const groups = { full: group("full"), compact: group("compact") };
+    const groups = Object.fromEntries(modes.map((mode) => [mode, group(mode)]));
     let index = 0;
     for (const tag of variants[id]) {
       const seed = source.seeds[tag];
       for (const revision of seed.points) {
-        const order = index++ % 2 ? [...modes].reverse() : modes;
+        const order = orderFor(modes, index++);
         let expected;
         for (const [rank, mode] of order.entries()) {
           const state = scratch.fork(original, seed.id, revision, owner);
-          const { full } = comparable(state);
+          const { full } = comparable(state, lookup);
           expected ??= full.hash;
           assert.equal(full.hash, expected);
           await decide(scratch, state, groups[mode], mode, { tag, rank, baseHash: expected });
@@ -301,7 +336,11 @@ export async function contextTrial(
       const seed = source.seeds[tag];
       assert.equal(digest(JSON.stringify(original.load(seed.id))), seed.hash);
     }
-    writeFileSync(row.report, contextPage(row, record), { mode: 0o600 });
+    writeFileSync(
+      row.report,
+      lookup ? lookupPage(record.groups, record, id) : contextPage(row, record),
+      { mode: 0o600 },
+    );
     row.passed = true;
     return row;
   } finally {
@@ -323,7 +362,8 @@ const prefixHash = (run) =>
   digest(JSON.stringify(run.log.map(({ event, frame }) => [{ ...event, gameId: null }, frame])));
 
 export function contextReview(history, source, base, db) {
-  assert.equal(history.study, "context");
+  assert.ok(isContextStudy(history.study));
+  const lookup = history.study === "lookup", modes = lookup ? lookupModes : originalModes;
   assert.equal(history.source, source.grant);
   const demo = history.mode === "demo";
   assert.equal(!!db, !demo);
@@ -334,12 +374,12 @@ export function contextReview(history, source, base, db) {
       Object.keys(variants)[index % 2],
     ]);
   }
-  const seen = new Set(), groups = [], branches = [];
+  const seen = new Set(), groups = [], branches = [], audit = [];
   const original = new Archive(source.file, { readOnly: true }), scratch = new Archive(":memory:");
   try {
     for (const row of history.pairs) {
       assert.ok(
-        row.passed && row.study === "context" &&
+        row.passed && row.study === history.study &&
           /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(row.id),
       );
       const read = (name) => JSON.parse(readFileSync(join(base, "ai", row.id, name + ".json"), "utf8"));
@@ -355,7 +395,7 @@ export function contextReview(history, source, base, db) {
         assert.deepEqual(record.seeds[tag], seed);
         return seed.points.map((revision) => ({ tag, revision, seed }));
       });
-      const names = row.caseId === "last-vote" ? ["show", "seal", ...modes] : modes;
+      const names = !lookup && row.caseId === "last-vote" ? ["show", "seal", ...modes] : modes;
       assert.deepEqual(record.groups.map((g) => g.variant), names);
       assert.deepEqual(row.verified.map((g) => g.variant), names);
       for (const [j, g] of record.groups.entries()) {
@@ -420,11 +460,12 @@ export function contextReview(history, source, base, db) {
             assert.deepEqual([d.tag, d.revision, d.rank], [
               tag,
               revision,
-              (i + modes.indexOf(g.variant)) % 2,
+              orderFor(modes, i).indexOf(g.variant),
             ]);
             run = scratch.fork(original, seed.id, revision, owner);
-            const turns = comparable(run);
+            const turns = comparable(run, lookup);
             assert.equal(turns.full.hash, d.baseHash);
+            if (g.variant === "targeted") audit.push(...inspectQueries(turns));
             t = turns[g.variant];
           } else {
             assert.equal(d.gameId, g.id);
@@ -443,7 +484,13 @@ export function contextReview(history, source, base, db) {
             d.driver,
             d.chars,
           ]);
-          if (d.tools) assert.equal(d.toolResultHash, digest(evidencePayload(t)));
+          const output = d.tools ? evidencePayload(t, d.toolQuery) : "";
+          if (d.tools) assert.equal(d.toolResultHash, digest(output));
+          else assert.equal(d.toolQuery, undefined);
+          if (lookup) {
+            assert.equal(d.toolChars, output.length);
+            assert.equal(d.specHash, digest(JSON.stringify(evidenceSpec(t))));
+          }
           const pick = t.moves.find((m) => m.code === d.choice);
           assert.deepEqual([pick.label, pick.action.kind, scoreChoice(run, pick.action)], [
             d.label,
@@ -465,6 +512,7 @@ export function contextReview(history, source, base, db) {
     original.close();
     scratch.close();
   }
+  if (lookup) return lookupPage(groups, history.route, "both", audit);
   const all = metrics(groups.flatMap((g) => g.decisions));
   const combined = modes.map((variant) => ({
     variant,
@@ -490,7 +538,7 @@ const difference = (a, b) =>
     : (b > a ? "+" : "") + ((b / a - 1) * 100).toFixed(1) + "%";
 
 export function pairedStats(groups) {
-  const rounds = modes.map((mode) =>
+  const rounds = originalModes.map((mode) =>
     groups.filter((g) => g.variant === mode).flatMap((g) => g.decisions)
   );
   const [full, compact] = rounds;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { prepare, schema } from "../app/ai/scene.ts";
-import { evidencePayload } from "../app/ai/models.ts";
+import { evidencePayload, evidenceReader, evidenceSpec, type Trace } from "../app/ai/models.ts";
 import { theater } from "../app/ai/service.ts";
 import { castGame, partner, perspective, submit } from "../app/play/game.ts";
 import { crossCheck, desk } from "../app/play/desk.ts";
@@ -189,6 +189,70 @@ Deno.test("精简上下文保留本席记忆与行动，早期原话仍可查证
     assert.match(evidencePayload(b), /那把红伞/);
     assert.equal(evidencePayload(b), evidencePayload(a));
     assert.doesNotMatch(a.prompt + b.prompt + evidencePayload(b), /蓝色戏服/);
+  } finally {
+    db.close();
+  }
+});
+
+Deno.test("保留证物原文的短历史和定向查证只取本席见过的一项", () => {
+  const db = new Archive(":memory:");
+  try {
+    let r = open(db, db.create(play("xiaoman")));
+    r = step(db, r, /私聊.*沈岚/, "只有小满和沈岚知道蓝色戏服，19:15。");
+    r = step(db, r, /私聊.*顾团长/, "老门口的红伞，21:09。");
+    r = step(db, r, /公开陈述/, "白手帕在 21:10 留下。");
+    while (r.game.revision < 10) r = step(db, r, /公开陈述/, "对一对时间。");
+    const a = prepare(r),
+      b = prepare(r, "history"),
+      c = prepare(r, "combined"),
+      d = prepare(r, "targeted");
+    assert.equal(c.prompt, b.prompt);
+    assert.equal(d.prompt, prepare(r, "compact").prompt);
+    assert.deepEqual(JSON.parse(a.prompt).证物, JSON.parse(b.prompt).证物);
+    assert.deepEqual(JSON.parse(a.prompt).已见行动.slice(-3), JSON.parse(b.prompt).已见行动);
+    assert.doesNotMatch(b.prompt, /红伞|蓝色戏服|白手帕/);
+    assert.equal(evidencePayload(a), evidencePayload(b));
+    assert.deepEqual(evidenceSpec(c), evidenceSpec(d));
+    const keys = evidenceSpec(c).args_schema.properties.query!.enum;
+    assert.ok(keys.includes("T5") && keys.includes("老魏") && keys.includes("21:00-21:09"));
+    assert.ok(!keys.includes("19:10-19:19"));
+    for (const key of keys) assert.doesNotMatch(evidencePayload(c, key), /蓝色戏服/);
+    const e = JSON.parse(evidencePayload(d, "E1"));
+    assert.deepEqual(e, { 证物: [JSON.parse(evidencePayload(a)).证物[0]] });
+    const quote = JSON.parse(evidencePayload(c, "T5"));
+    assert.deepEqual(quote, { 证词: [a.lookup!.证词[4]] });
+    assert.match(quote.证词[0][4], /红伞/);
+    const person = JSON.parse(evidencePayload(c, "老魏"));
+    assert.deepEqual(person.证词, a.lookup!.证词.filter((q) => q[2] === "老魏"));
+    assert.doesNotMatch(JSON.stringify(person), /白手帕/);
+    const time = evidencePayload(c, "21:00-21:09");
+    assert.match(time, /红伞/);
+    assert.doesNotMatch(time, /白手帕/);
+    assert.match(evidencePayload(c, "21:10-21:19"), /白手帕/);
+    const signal = new AbortController().signal;
+    for (
+      const args of [
+        {},
+        { query: "E999" },
+        { query: "T0" },
+        { query: "19:10-19:19" },
+        { query: "E1", seat: "wei" },
+        { query: ["E1"] },
+        { target: "沈岚" },
+      ]
+    ) {
+      const trace = { tools: 0, rejectedTools: 0 };
+      const tool = evidenceReader(c, trace, signal);
+      assert.throws(() => tool.call(args), /invalid_tool/);
+      assert.deepEqual(trace, { tools: 0, rejectedTools: 1 });
+      assert.throws(() => tool.call({ query: "E1" }), /invalid_tool/);
+    }
+    const trace: Trace = { tools: 0, rejectedTools: 0 };
+    const reader = evidenceReader(c, trace, signal);
+    assert.equal(reader.call({ query: "T5" }), evidencePayload(c, "T5"));
+    assert.equal(trace.toolQuery, "T5");
+    assert.throws(() => reader.call({ query: "T6" }), /invalid_tool/);
+    assert.throws(() => evidencePayload(a, "T5"), /invalid_tool/);
   } finally {
     db.close();
   }

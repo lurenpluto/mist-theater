@@ -12,13 +12,15 @@ import { replay } from "../app/engine/play.ts";
 import { advance } from "../app/engine/rehearse.ts";
 import { Archive } from "../app/engine/store.ts";
 import { views } from "../app/reader/page.ts";
-import { contextBudget, contextTrial } from "./context-trial.mjs";
+import { contextBudget, contextTrial, isContextStudy, lookupBudget } from "./context-trial.mjs";
 import { trial } from "./player-trial.mjs";
 import { exportRun } from "./rehearse.ts";
 
 export const cases = Object.freeze({ "last-vote": 17, "empty-stage": 16 });
 export const budget = (id, study) =>
-  study === "context"
+  study === "lookup"
+    ? lookupBudget[id]
+    : study === "context"
     ? contextBudget[id]
     : study === "player"
     ? ({ "last-vote": 44, "empty-stage": 20 })[id]
@@ -236,7 +238,7 @@ export async function pair(
   const seen = new Set();
   const dir = join(base, "ai");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const db = new Archive(archive);
+  const db = new Archive(study === "lookup" ? ":memory:" : archive);
   let data;
   const row = { caseId: id, study, cap, requests: 0, verified: [], passed: false };
   let rowModel;
@@ -270,7 +272,7 @@ export async function pair(
     }),
   };
   try {
-    if (study === "context") {
+    if (isContextStudy(study)) {
       return await contextTrial({
         db,
         id,

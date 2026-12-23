@@ -51,7 +51,12 @@ export type Host = (
   stats: Trace,
   signal: AbortSignal,
 ) => Promise<string>;
-export type Trace = { tools: number; rejectedTools: number; toolResultHash?: string };
+export type Trace = {
+  tools: number;
+  rejectedTools: number;
+  toolResultHash?: string;
+  toolQuery?: string;
+};
 export interface Call {
   model?: string;
   providerTag?: string;
@@ -79,7 +84,39 @@ export function reason(error: unknown) {
   const code = e?.data?.code ?? e?.code ?? e?.message;
   return typeof code === "string" && /^[a-zA-Z_]{2,48}$/.test(code) ? code : "inference_failed";
 }
-export function evidencePayload(turn: Turn) {
+function windowOf(at: string) {
+  const part = at.slice(0, 4);
+  return part + "0-" + part + "9";
+}
+export function evidenceSpec(turn: Turn) {
+  if (turn.targeted) {
+    const view = turn.lookup!;
+    const keys = new Set([
+      ...turn.documents.map((d) => d.key),
+      ...view.证词.map((c) => c[0]),
+      ...view.证词.map((c) => c[2]),
+      ...view.约定.flatMap((d) => d.slice(0, 2)),
+      ...view.时间线.map((t) => windowOf(t[0])),
+    ]);
+    return {
+      description:
+        "仅查本席可见内容，限选一项。E号查物证原件及流转，T号查证词，人名查该人发言和约定，时段查对应时间线。区分说法和记录。",
+      args_schema: {
+        type: "object",
+        properties: { query: { type: "string", enum: [...keys] } },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    };
+  }
+  return {
+    description: turn.lookup
+      ? "核对本席见过的物证流转、历史证词原话、保密约定与按记录倒推的时间线。区分人物说法和记录。无参数，限一次。"
+      : "逐条核对本席可见的全部证物原件，返回原文、是否公开与本席看到的流转记录。无参数，限一次，不提供答案。",
+    args_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
+  };
+}
+export function evidencePayload(turn: Turn, query?: string) {
   const documents = turn.documents.map(({ key, title, record, public: published, history }) => ({
     key,
     title,
@@ -87,27 +124,50 @@ export function evidencePayload(turn: Turn) {
     published,
     history,
   }));
+  if (turn.targeted) {
+    const view = turn.lookup!;
+    if (
+      typeof query !== "string" ||
+      !evidenceSpec(turn).args_schema.properties.query?.enum.includes(query)
+    ) throw Error("invalid_tool");
+    if (query.startsWith("E")) {
+      return JSON.stringify({ 证物: documents.filter((d) => d.key === query) });
+    }
+    if (query.startsWith("T")) return JSON.stringify({ 证词: view.证词.filter((c) => c[0] === query) });
+    if (query.includes(":")) {
+      return JSON.stringify({ 时间线: view.时间线.filter((t) => windowOf(t[0]) === query) });
+    }
+    return JSON.stringify({
+      证词: view.证词.filter((c) => c[2] === query),
+      约定: view.约定.filter((d) => d[0] === query || d[1] === query),
+    });
+  }
+  if (query !== undefined) throw Error("invalid_tool");
   return JSON.stringify(turn.lookup ? { 证物: documents, ...turn.lookup } : documents);
 }
 export function evidenceReader(turn: Turn, trace: Trace, signal: AbortSignal) {
   return {
-    spec: {
-      description: turn.lookup
-        ? "核对本席见过的物证流转、历史证词原话、保密约定与按记录倒推的时间线。区分人物说法和记录。无参数，限一次。"
-        : "逐条核对本席可见的全部证物原件，返回原文、是否公开与本席看到的流转记录。无参数，限一次，不提供答案。",
-      args_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
-    },
+    spec: evidenceSpec(turn),
     call(args: Record<string, unknown>) {
       signal.throwIfAborted();
       if (
-        !args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).length ||
+        !args || typeof args !== "object" || Array.isArray(args) ||
+        Object.keys(args).length !== (turn.targeted ? 1 : 0) ||
         trace.tools || trace.rejectedTools
       ) {
         trace.rejectedTools++;
         throw Error("invalid_tool");
       }
+      let output: string;
+      try {
+        const query = turn.targeted && Object.hasOwn(args, "query") ? args.query : undefined;
+        output = evidencePayload(turn, typeof query === "string" ? query : undefined);
+        if (typeof query === "string") trace.toolQuery = query;
+      } catch (error) {
+        trace.rejectedTools++;
+        throw error;
+      }
       trace.tools++;
-      const output = evidencePayload(turn);
       trace.toolResultHash = digest(output);
       return output;
     },

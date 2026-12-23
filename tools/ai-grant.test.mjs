@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { control, createGrant } from "../../buckyos-app-cookbook/tools/test-grant/grant.mjs";
 import { loadSdk } from "../app/ai/gateway.ts";
 import { Archive } from "../app/engine/store.ts";
+import { lookupBreakdown, lookupStats } from "./lookup-report.mjs";
 import { playerReview } from "./ai-review.mjs";
 import { contextReview, pairedStats, sources } from "./context-trial.mjs";
 import { inspectSeats } from "./ai-validation.mjs";
@@ -182,6 +183,9 @@ test("CLI 只接受固定案件和有界批数，控制命令不能改计划", (
       ["auto", "--password", "stub"],
       ["open", "--study", "other"],
       ["open", "--source", "2222222222222222"],
+      ["auto", "--study", "lookup"],
+      ["auto", "--study", "lookup", "--source", "../x"],
+      ["open", "--study", "lookup", "--source", "1111111111111111", "--case", "empty-stage"],
       ["auto", "--study", "context"],
       ["auto", "--study", "context", "--source", "../x"],
       ["open", "--study", "context", "--source", "1111111111111111", "--case", "last-vote"],
@@ -274,6 +278,110 @@ test("小满四场独立对照，首席拿底片，重用开场只算一次，�
     assert.equal(report.match(/xiaoman\.html#/g).length, 12);
     assert.doesNotMatch(JSON.stringify(p), /模拟台词|前厅留影相纸/);
   }
+});
+
+test("五组查证实验只读原局，定向参数经 SDK 传递，计入续答与缺失回执", async (t) => {
+  const previous = fixture(t, ["auto", "--study", "player", "--case", "both"]);
+  await previous.run();
+  const sourceId = (await previous.ready).id;
+  const file = join(previous.base, "database.sqlite");
+  const snapshot = sources(previous.base, file, sourceId);
+  const args = ["auto", "--study", "lookup", "--source", sourceId];
+  assert.throws(() => fixture(t, args));
+  const f = fixture(t, args, snapshot);
+  const send = f.conn.session.chat;
+  let scoped = 0, queries = 0;
+  const keys = new Set();
+  f.conn.session.chat = async (q, stop) => {
+    assert.ok(!keys.has(q.idempotency_key));
+    keys.add(q.idempotency_key);
+    const response = await send(q, stop);
+    if (q.tools?.length) {
+      const spec = q.tools[0].args_json_schema;
+      const choices = spec.properties?.query?.enum;
+      if (choices) {
+        assert.deepEqual(spec.required, ["query"]);
+        assert.equal(spec.additionalProperties, false);
+        const key = choices[scoped++ % choices.length];
+        response.message.content[0].args = { query: key };
+      }
+      queries++;
+    }
+    response.usage = { input_tokens: 6, output_tokens: 2, total_tokens: 8 };
+    return response;
+  };
+  const end = await f.run();
+  const history = f.result((await f.ready).id, "-results");
+  assert.deepEqual([
+    end.reservedModelRequests,
+    end.completed,
+    end.loggedOut,
+    queries,
+    scoped,
+    keys.size,
+  ], [140, 1, true, 70, 28, 140]);
+  assert.deepEqual(history.pairs.map((r) => [r.passed, r.adopted, r.tools, r.requests]), [[
+    true,
+    50,
+    50,
+    100,
+  ], [true, 20, 20, 40]]);
+  assert.ok(!existsSync(join(f.base, "database.sqlite")) && !existsSync(join(f.base, "replays")));
+  assert.deepEqual(sources(previous.base, file, sourceId), snapshot);
+  const groups = history.pairs.flatMap((row) =>
+    JSON.parse(readFileSync(join(f.base, "ai", row.id, "trace.json"), "utf8")).groups
+  );
+  const stats = lookupStats(groups);
+  assert.equal(stats.length, 5);
+  assert.ok(stats.every((m) => m.credit == null));
+  const priced = structuredClone(groups);
+  for (const g of priced) g.billing = { events: g.decisions.length * 2, credit: "0" };
+  assert.equal(lookupStats(priced)[0].credit, "0 + 0");
+  priced[0].billing.events--;
+  assert.equal(lookupStats(priced)[0].credit, null);
+  for (const s of stats) {
+    assert.deepEqual([s.firstInput, s.first, s.followup, s.totalTokens, s.same], [
+      84,
+      112,
+      112,
+      224,
+      14,
+    ]);
+    assert.equal(
+      s.rows.filter((d, i) => d.rank < stats[(stats.indexOf(s) + 1) % 5].rows[i].rank).length,
+      7,
+    );
+  }
+  assert.ok(stats[3].returned < stats[1].returned && stats[4].returned < stats[2].returned);
+  const [left, right] = structuredClone([stats[1], stats[3]]);
+  const both = lookupBreakdown(left, right);
+  assert.deepEqual([both.shared, both.stopped, both.started], [14, 0, 0]);
+  assert.deepEqual(both.costs.map((m) => [m.followup, m.total]), [[112, 224], [112, 224]]);
+  assert.ok(both.costs[0].returned > both.costs[1].returned);
+  for (const [m, i] of [[left, 0], [right, 1], [right, 2]]) {
+    m.tools--;
+    m.rows[i].tools = 0;
+    m.rows[i].calls.pop();
+  }
+  const partial = lookupBreakdown(left, right);
+  assert.deepEqual([partial.shared, partial.stopped, partial.started], [11, 2, 1]);
+  assert.equal(partial.costs[0].followup, 88);
+  delete right.rows[3].calls[1].totalTokens;
+  assert.equal(lookupBreakdown(left, right).costs[1].followup, null);
+  const original = new Archive(file, { readOnly: true });
+  try {
+    const summary = contextReview(history, snapshot, f.base, original);
+    assert.match(summary, /14 个相同局面/);
+    assert.match(summary, /个可选查询/);
+    assert.doesNotMatch(summary, /模拟台词|director\.html/);
+  } finally {
+    original.close();
+  }
+  const bad = structuredClone(groups);
+  delete bad[0].decisions[0].calls[1].totalTokens;
+  assert.equal(lookupStats(bad)[0].followup, null);
+  bad[3].decisions[0].rank = bad[0].decisions[0].rank;
+  assert.throws(() => lookupStats(bad));
 });
 
 test("只从已结束的两案试玩重演。两条后续落库，十四组同局面对照隔离，续答全部计入", async (t) => {

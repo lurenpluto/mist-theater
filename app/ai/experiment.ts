@@ -25,6 +25,7 @@ export interface Measured extends Omit<Decision, "source"> {
   inputHash: string;
   rejectedTools: number;
   toolResultHash?: string;
+  toolQuery?: string;
   error?: string;
   action?: string;
   citations?: number;
